@@ -52,7 +52,8 @@ Los añade el envío: `carpeta` (ruta en SharePoint), `archivos{pdf, datos, foto
 
 ## INFRA y SUPER
 
-- `trabajos[]`: `id`, `referencia{tipo, codigo, motivo}` (tipo: `SIOS`, `INCIDENCIA`, `SIN_REF`…), `tipoCoste` (RREE/POI/vacío), `pidame` (= nº de acta), `linea`, `via` (texto, `"1, 2"` si son varias en SUPER), `aparato` (texto; varios separados por coma), `pkInicio`, `pkFin` (`km+mmm`), `metrosLineales`, `sinVia`, `telefonema{numero, salida}`, `entradaVia`, `salidaVia`, `horaInicio`, `horaFin` (si no se ocupa la vía), `motivoActuacion`, `descripcion`, `finalizado`, `fotos[]`.
+- `trabajos[]`: `id`, `referencia{tipo, codigo, motivo}` (tipo: `SIOS`, `INCIDENCIA`, `SIN_REF`…), `tipoCoste` (RREE/POI/vacío), `pidame` (= nº de acta), `linea`, `via` (texto, `"1, 2"` si son varias en SUPER), `aparato` (texto; varios separados por coma), `pkInicio`, `pkFin` (`km+mmm`), `metrosLineales`, `sinVia`, `telefonema{numero, salida}`, `entradaVia`, `salidaVia`, `horaInicio`, `horaFin` (si no se ocupa la vía), `motivoActuacion`, `descripcion`, `finalizado`, `fotos[]`, `plan[]`.
+- `trabajos[].plan[]` (desde la app 0.31.0): ids del **planificador del portal** (textos, p. ej. `["172","173"]`) a los que corresponde el trabajo, cuando el capataz lo ha cargado del plan. El portal une el trabajo directamente a esos ids. `[]` = trabajo añadido a mano: el portal lo cruza como siempre. `referencia` no cambia. Los partes de versiones anteriores no lo traen (igual que `[]`). Acordado con Juan el 18/11/2026 (cambio B).
 - `trabajos[].fotos[]`: `id`, `fase` (`antes`/`durante`/`despues`), `archivo` (nombre del `.jpg` en `Fotos_`), `fechaFoto`, `fuenteFecha` (`exif`/`captura`/`archivo`), `origen`, `ancho`, `alto`, `etiqueta`, `anadida`. Las imágenes **no** van en el Datos_; van en `Fotos_`.
 - SUPER: `usaMaquinaria`, `maquinas[]` (`descripcion`, `otro`) y `formato1[]` (fotos del formato de protección, con la misma forma que las fotos de trabajo).
 

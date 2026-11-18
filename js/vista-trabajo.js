@@ -6,7 +6,7 @@ import { procesarFoto } from './fotos.js';
 import { registrarFallo } from './fallos.js';
 import { esc, uuid, isoLocal, toast, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
-import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso } from './modelo.js';
+import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo } from './modelo.js';
 import { vCasoHer } from './vista-herbicida.js';
 import { app, estado, urls, ir, render, guardarYa, guardarPronto, motivosCfg } from './estado.js';
 import { cabeceraParte, campo, campoHora, campoPk, radio, casillasVias } from './campos.js';
@@ -27,32 +27,7 @@ export function nuevoTrabajo() {
     ir('trabajo');
     return;
   }
-  p.trabajos.push({
-    id: uuid(),
-    referencia: { tipo: '', codigo: '', motivo: '' },
-    tipoCoste: '',   // solo INFRA: '' (ninguno), 'RREE' o 'POI'; trabajos de coste directo que se facturan aparte
-    pidame: '',
-    sinVia: false,
-    telefonema: { numero: '', salida: '' },   // nº del telefonema de entrada y del de salida
-    entradaVia: '',
-    salidaVia: '',
-    horaInicio: '',
-    horaFin: '',
-    linea: previo ? previo.linea : '',
-    via: '',
-    aparato: '',
-    pkInicio: '',
-    pkFin: '',
-    metrosLineales: null,
-    motivoActuacion: '',
-    finalizado: null,
-    noRealizado: false,       // «No realizado» (lluvia, sin corte…): pide el motivo en vez de horas, PK y fotos
-    motivoNoRealizado: '',
-    sinFotos: false,          // «No se han podido hacer fotos»: pide el motivo en vez de las fotos
-    motivoSinFotos: '',
-    descripcion: '',
-    fotos: [],
-  });
+  p.trabajos.push(trabajoNuevo(previo));
   estado.trabajoIdx = p.trabajos.length - 1;
   ir('trabajo');
 }

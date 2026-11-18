@@ -34,13 +34,13 @@ const trabajo = (n, extra = {}) => ({
   id: crypto.randomUUID(), referencia: { tipo: 'SIOS', codigo: `S-${n}`, motivo: '' }, tipoCoste: '', pidame: `P${n}`,
   sinVia: false, telefonema: { numero: '11', salida: '12' }, entradaVia: '08:00', salidaVia: '09:30', horaInicio: '', horaFin: '',
   linea: '040', via: '1', aparato: '', pkInicio: '481+045', pkFin: '481+300', metrosLineales: null,
-  motivoActuacion: 'Revisión', finalizado: true, descripcion: 'Trabajo de prueba', fotos: [], ...extra,
+  motivoActuacion: 'Revisión', finalizado: true, descripcion: 'Trabajo de prueba', fotos: [], plan: [], ...extra,
 });
 
 export function parteInfra() {
   const p = base('INFRA', 'INF-9001');
   p.trabajos = [
-    trabajo(1, { tipoCoste: 'RREE', fotos: [foto('f1', 'antes'), foto('f2', 'despues', 'galeria')] }),
+    trabajo(1, { tipoCoste: 'RREE', plan: ['172', '173'], fotos: [foto('f1', 'antes'), foto('f2', 'despues', 'galeria')] }),
     trabajo(2, { referencia: { tipo: 'SIN_REF', codigo: '', motivo: 'Limpieza de cuneta' }, sinVia: true, horaInicio: '10:00', horaFin: '11:00', fotos: [foto('f3', 'antes'), foto('f4', 'durante')], finalizado: false }),
   ];
   return p;

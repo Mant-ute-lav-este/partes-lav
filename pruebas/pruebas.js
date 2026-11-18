@@ -520,6 +520,52 @@ prueba('modelo: repetir el parte anterior', () => {
   igual([r.usaMaquinaria, r.maquinas], [false, []]);
 });
 
+// ---------- precarga del planificador: campo «plan» (esquema 4) ----------
+
+prueba('planificador: campo «plan» en los trabajos de INFRA y SUPER (esquema 4, migrarParte y Datos_)', async () => {
+  igual(modelo.ESQUEMA, 4, 'esquema');
+  // Trabajo nuevo de INFRA/SUPER: sin plan (lista vacía) y con la línea del anterior, como siempre.
+  const t = modelo.trabajoNuevo({ linea: '044' });
+  igual([t.plan, t.linea, t.noRealizado, t.fotos], [[], '044', false, []], 'trabajo nuevo');
+  igual(modelo.trabajoNuevo(null).linea, '', 'primer trabajo');
+  cierto(modelo.trabajoNuevo(null).id !== modelo.trabajoNuevo(null).id, 'cada uno con su id');
+
+  // Borradores del esquema 3 (sin «plan»): cada trabajo de INFRA y SUPER gana plan: [] y nada más cambia.
+  for (const crear of [ej.parteInfra, ej.parteSuper]) {
+    const p = { ...borrador(crear()), esquema: 3 };
+    for (const x of p.trabajos) delete x.plan;
+    const esperado = structuredClone({ ...p, esquema: 4 });
+    for (const x of esperado.trabajos) x.plan = [];
+    modelo.migrarParte(p);
+    igual(JSON.stringify(p), JSON.stringify(esperado), p.tipo + ' del esquema 3');
+    igual(JSON.stringify(modelo.migrarParte({ ...structuredClone(p), esquema: 3 })), JSON.stringify(p), p.tipo + ': repetirlo no cambia nada');
+  }
+  // Un plan que ya está no se toca.
+  const conPlan = { ...borrador(ej.parteInfra()), esquema: 3 };
+  conPlan.trabajos[0].plan = ['172'];
+  delete conPlan.trabajos[1].plan;
+  igual(modelo.migrarParte(conPlan).trabajos.map((x) => x.plan), [['172'], []], 'conserva el plan');
+  // HERBICIDA (casos SIOS) y MAQUINARIA no llevan plan: solo cambia el número.
+  const h = { ...borrador(ej.parteHerbicida()), esquema: 3 };
+  modelo.migrarParte(h);
+  cierto(h.esquema === 4 && h.trabajos.every((x) => !('plan' in x)), 'HERBICIDA sin plan');
+  const m = { ...borrador(ej.parteMaqVia()), esquema: 3 };
+  const mAntes = JSON.stringify({ ...m, esquema: 4 });
+  igual(JSON.stringify(modelo.migrarParte(m)), mAntes, 'MAQUINARIA solo gana el número');
+  // Un cerrado del esquema 3 no se toca (su Datos_ sale como cuando se cerró).
+  const c = { ...ej.parteSuper(), esquema: 3 };
+  for (const x of c.trabajos) delete x.plan;
+  const cAntes = JSON.stringify(c);
+  igual(JSON.stringify(modelo.migrarParte(c)), cAntes, 'cerrado sin cambios');
+
+  // El plan viaja en el Datos_ dentro de cada trabajo: el portal une el trabajo a esos ids.
+  const foto = await jpeg();
+  const r = await prepararEnvio(ej.parteInfra(), ej.config, async () => foto, 'prueba');
+  const datos = JSON.parse(await r.archivos.find((a) => a.name.startsWith('Datos_')).text());
+  igual(datos.trabajos.map((x) => x.plan), [['172', '173'], []], 'plan en el Datos_');
+  igual(datos.version, 1, 'añadir un campo no sube la versión del Datos_');
+});
+
 // ---------- referencia, carpeta y nombres ----------
 
 // ---------- parte HERBICIDA (campaña de herbicida, 0.30.0) ----------
@@ -3975,6 +4021,7 @@ prueba('fósiles: migrarParte pone al día los borradores y no cambia lo que se 
   const t = b.trabajos[0];
   igual([t.aparato, t.horaInicio, t.horaFin, t.tipoCoste, t.noRealizado, t.motivoNoRealizado, t.sinFotos, t.motivoSinFotos],
     ['', '', '', '', false, '', false, ''], 'campos nuevos del trabajo');
+  igual(t.plan, [], 'plan del planificador (esquema 4): lista vacía');
   igual(t.telefonema, { numero: '11', hora: '08:05', salida: '' }, 'el telefonema antiguo { numero, hora } gana «salida» y conserva la hora');
   // Dos veces da lo mismo que una.
   const otra = JSON.stringify(b);

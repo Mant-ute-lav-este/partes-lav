@@ -2,6 +2,12 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.31.0 · en preparación (rama `planificador`, sin publicar)
+- **Precarga del planificador, datos** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 2). Cada trabajo de INFRA y SUPER lleva `plan` (lista de ids del planificador del portal; `[]` = hecho a mano). Va en el Datos_ (`docs/DATOS-PARTE.md`); la `version` del Datos_ sigue en 1 (es un campo nuevo).
+- Esquema de los partes del móvil a 4: `migrarParte` pone `plan: []` a los trabajos de INFRA y SUPER de los borradores que no lo tienen. HERBICIDA y MAQUINARIA no cambian. Cerrados y enviados, como siempre, no se tocan.
+- El trabajo nuevo en blanco sale de `trabajoNuevo` (`js/modelo.js`) en vez de estar escrito en `vista-trabajo.js`. «Copiar del trabajo anterior» no copia el plan.
+- Para los capataces no cambia nada a la vista.
+
 ## Servidor v29 · 2026-11-18 (preparado en la rama `planificador`, SIN DESPLEGAR)
 - **Precarga del planificador del portal, lado del servidor** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 1). Para los capataces no cambia nada hasta que la app lo use y se active.
 - Acción nueva **`planificado`** (con sesión, cuenta activa): `{ fechas: ['aaaa-mm-dd', …] (1 a 7), persona? }` → `{ visible, persona, fechas, trabajos, personaPortal, versionPlan }`. Llama al portal con `{ accion: 'plan', fechas, persona }` (misma `PORTAL_URL`/`PORTAL_CLAVE` que los partes). `persona` = la que manda el móvil si está en Trabajadores; si no, el nombre de la cuenta.

@@ -20,6 +20,8 @@
 //   0.30.0 esquema 3: llega el parte HERBICIDA (ocupaciones, productos, caldo, casos SIOS en «trabajos»).
 //          Los demás tipos no cambian de forma, así que no hay fósil nuevo de ellos; el HERBICIDA
 //          entra en TIPOS cuando tenga PDF y envío (paso 3 del plan del herbicida).
+//   0.31.0 esquema 4: trabajo.plan (ids del planificador del portal; [] = trabajo a mano). Solo INFRA y
+//          SUPER. Todos los fósiles de arriba son anteriores: se les quita y migrarParte lo pone.
 // Antes de la 0.5.0 (2026-10-02, un solo día de pruebas) no hay partes guardados que importen.
 // Las fotos tienen la misma forma desde la primera versión.
 
@@ -45,6 +47,7 @@ function trabajoFosil(t, v) {
   if (antes(v, '0.9.1')) t.telefonema = { numero: t.telefonema.numero, hora: '08:05' };
   if (antes(v, '0.9.4')) quitar(t, 'tipoCoste');
   if (antes(v, '0.13.0')) quitar(t, 'noRealizado', 'motivoNoRealizado', 'sinFotos', 'motivoSinFotos');
+  if (antes(v, '0.31.0')) quitar(t, 'plan');
   return t;
 }
 
