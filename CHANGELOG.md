@@ -6,6 +6,7 @@ La versión que ve el capataz está en Ajustes («Versión de la app»). Al publ
 - **Precarga del planificador, datos** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 2). Cada trabajo de INFRA y SUPER lleva `plan` (lista de ids del planificador del portal; `[]` = hecho a mano). Va en el Datos_ (`docs/DATOS-PARTE.md`); la `version` del Datos_ sigue en 1 (es un campo nuevo).
 - Esquema de los partes del móvil a 4: `migrarParte` pone `plan: []` a los trabajos de INFRA y SUPER de los borradores que no lo tienen. HERBICIDA y MAQUINARIA no cambian. Cerrados y enviados, como siempre, no se tocan.
 - El trabajo nuevo en blanco sale de `trabajoNuevo` (`js/modelo.js`) en vez de estar escrito en `vista-trabajo.js`. «Copiar del trabajo anterior» no copia el plan.
+- **Descarga del plan** (paso 3), módulo nuevo `js/plan.js` (también en la caché de `sw.js`). Tras cada sincronización con lista descargada, y **después** de la cola de envío, la app pide `planificado` para ayer, hoy y mañana con el capataz del móvil, sin esperar la respuesta: 15 s como mucho, un solo intento, sin avisos si falla. Lo guarda en la clave `planDia` de kv: `{ persona, descargado, dias: { 'aaaa-mm-dd': [trabajos] } }`. Los días pedidos se reemplazan enteros; se tiran los anteriores a ayer y los de otra persona. Si el portal no da plan o no hay red, se queda lo que había; si la cuenta deja de verlo (`planificador.visible`), se borra.
 - Para los capataces no cambia nada a la vista.
 
 ## Servidor v29 · 2026-11-18 (preparado en la rama `planificador`, SIN DESPLEGAR)

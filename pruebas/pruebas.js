@@ -15,6 +15,7 @@ import { SERVIDOR_URL } from '../js/servidor.js';
 import * as val from '../js/validaciones.js';
 import * as modelo from '../js/modelo.js';
 import * as drp from '../js/drp.js';
+import * as plan from '../js/plan.js';
 import * as ej from './ejemplos.js';
 import * as fosiles from './fosiles.js';
 import { cargarServidor } from './google-simulado.js';
@@ -564,6 +565,73 @@ prueba('planificador: campo «plan» en los trabajos de INFRA y SUPER (esquema 4
   const datos = JSON.parse(await r.archivos.find((a) => a.name.startsWith('Datos_')).text());
   igual(datos.trabajos.map((x) => x.plan), [['172', '173'], []], 'plan en el Datos_');
   igual(datos.version, 1, 'añadir un campo no sube la versión del Datos_');
+});
+
+prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (planDia)', async () => {
+  const guardado = await db.kvGet(plan.CLAVE_PLAN);
+  const ahora = new Date(2026, 10, 23, 10, 0);   // lunes 23/11/2026, 10:00
+  const perfil = { token: 't', capataz: 'Ana Prueba' };
+  const visible = { planificador: { activa: false, probador: true, visible: true } };
+  const T = (id, fecha) => ({ id, fecha, titulo: 'Trabajo ' + id });
+  let llamadas = [];
+  let resp = null;
+  const llamar = async (accion, datos, op) => {
+    llamadas.push({ accion, datos, op });
+    if (resp instanceof Error) throw resp;
+    return resp;
+  };
+  try {
+    // Ayer, hoy y mañana, también al cambiar de mes y de año.
+    igual(plan.fechasPlan(ahora), ['2026-11-22', '2026-11-23', '2026-11-24']);
+    igual(plan.fechasPlan(new Date(2026, 11, 31, 23, 30)), ['2026-12-30', '2026-12-31', '2027-01-01'], 'fin de año');
+    igual(plan.fechasPlan(new Date(2026, 11, 1, 2, 0)), ['2026-11-30', '2026-12-01', '2026-12-02'], 'de madrugada, primero de mes');
+
+    // Sin precarga para esta cuenta: no pregunta al servidor y borra lo que hubiera.
+    await db.kvSet(plan.CLAVE_PLAN, { persona: 'Ana Prueba', dias: { '2026-11-23': [T('1', '2026-11-23')] } });
+    igual(await plan.descargarPlan({ planificador: { visible: false } }, perfil, { ahora, llamar }), null);
+    igual(await plan.descargarPlan({}, perfil, { ahora, llamar }), null, 'servidor viejo: sin «planificador»');
+    igual([llamadas.length, await db.kvGet(plan.CLAVE_PLAN)], [0, null], 'sin llamada y borrado');
+    igual(await plan.descargarPlan(visible, { capataz: 'Ana Prueba' }, { ahora, llamar }), null, 'sin sesión');
+    igual(llamadas.length, 0);
+
+    // Con precarga: una llamada, 15 s, un solo intento; cada trabajo a su día.
+    resp = { ok: true, visible: true, persona: 'Ana Prueba', fechas: plan.fechasPlan(ahora),
+      trabajos: [T('172', '2026-11-23'), T('173', '2026-11-23'), T('180', '2026-11-24'), T('999', '2026-12-25'), T('998')] };
+    let g = await plan.descargarPlan(visible, perfil, { ahora, llamar });
+    igual(llamadas, [{ accion: 'planificado', datos: { token: 't', fechas: ['2026-11-22', '2026-11-23', '2026-11-24'], persona: 'Ana Prueba' },
+      op: { timeout: 15000, intentos: 1 } }], 'la llamada');
+    igual(g.persona, 'Ana Prueba');
+    igual(Object.fromEntries(Object.entries(g.dias).map(([f, l]) => [f, l.map((t) => t.id)])),
+      { '2026-11-22': [], '2026-11-23': ['172', '173'], '2026-11-24': ['180'] }, 'por días; fuera de fecha o sin fecha, no');
+    igual(g.descargado.slice(0, 16), '2026-11-23T10:00');
+    igual(await db.kvGet(plan.CLAVE_PLAN), g, 'guardado en el móvil');
+
+    // El portal falla, no conoce a la persona o no hay red: se queda lo que había, sin error.
+    for (const r of [{ ok: true, visible: true, sinPlan: true, motivo: 'portal', trabajos: [] }, Object.assign(new Error('Sin conexión'), { red: true }), new Error('Fechas del plan no válidas.')]) {
+      resp = r;
+      igual(await plan.descargarPlan(visible, perfil, { ahora, llamar }), null);
+      igual(await db.kvGet(plan.CLAVE_PLAN), g, 'se conserva');
+    }
+
+    // Al día siguiente: los días pedidos se reemplazan enteros (el 173 se quitó del plan) y el de
+    // anteayer se tira.
+    const manana = new Date(2026, 10, 24, 6, 30);
+    resp = { ok: true, visible: true, persona: 'Ana Prueba', fechas: plan.fechasPlan(manana), trabajos: [T('172', '2026-11-23'), T('190', '2026-11-25')] };
+    g = await plan.descargarPlan(visible, perfil, { ahora: manana, llamar });
+    igual(Object.fromEntries(Object.entries(g.dias).map(([f, l]) => [f, l.map((t) => t.id)])),
+      { '2026-11-23': ['172'], '2026-11-24': [], '2026-11-25': ['190'] }, 'día siguiente');
+    // Lo guardado de otra persona no se mezcla.
+    const previo = { persona: 'Otra Persona', dias: { '2026-11-25': [T('5', '2026-11-25')], '2026-11-26': [T('6', '2026-11-26')] } };
+    igual(plan.unirPlan(previo, { persona: 'Ana Prueba', fechas: ['2026-11-25'], trabajos: [] }, manana).dias, { '2026-11-25': [] }, 'otra persona');
+    igual(Object.keys(plan.unirPlan({ persona: 'Ana Prueba', dias: { '2026-11-26': [] } }, { persona: 'Ana Prueba', fechas: ['2026-11-25'], trabajos: [] }, manana).dias),
+      ['2026-11-26', '2026-11-25'], 'la misma persona conserva los días no pedidos');
+    // La cuenta deja de verlo (el servidor contesta visible: false): se borra.
+    resp = { ok: true, visible: false, trabajos: [] };
+    igual(await plan.descargarPlan(visible, perfil, { ahora, llamar }), null);
+    igual(await db.kvGet(plan.CLAVE_PLAN), null, 'borrado');
+  } finally {
+    await db.kvSet(plan.CLAVE_PLAN, guardado === undefined ? null : guardado);
+  }
 });
 
 // ---------- referencia, carpeta y nombres ----------

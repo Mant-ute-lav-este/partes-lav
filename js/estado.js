@@ -6,6 +6,7 @@ import * as db from './db.js';
 import { api } from './servidor.js';
 import { procesarSalida } from './salida.js';
 import { enviarFallos } from './fallos.js';
+import { descargarPlan } from './plan.js';
 import { esc, isoLocal, normaliza, debounce, toast } from './util.js';
 import { MAQUINAS_VIA_PROVISIONALES, MEDIDAS_PROVISIONALES, persona, claveContador } from './modelo.js';
 import {
@@ -83,6 +84,9 @@ export async function sincronizar({ avisar = false, lista = true } = {}) {
   }
   const r = await procesarSalida();
   enviarFallos();
+  // El plan del portal, después de la cola (que un portal lento no retrase un parte) y sin esperarlo:
+  // corta a los 15 s, un solo intento, y si falla no se avisa (el parte se hace a mano).
+  if (listaOk) descargarPlan(estado.config, estado.perfil).catch(() => {});
   if (r.enviados) toast(r.enviados === 1 ? 'Parte recibido en la oficina ✓' : `${r.enviados} partes recibidos en la oficina ✓`, 4000);
   refrescarVista();
   return listaOk;

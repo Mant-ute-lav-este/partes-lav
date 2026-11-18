@@ -28,6 +28,7 @@ const ARCHIVOS = [
   './js/fotos.js',
   './js/modelo.js',
   './js/pdf.js',
+  './js/plan.js',
   './js/salida.js',
   './js/servidor.js',
   './js/util.js',
