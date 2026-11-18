@@ -1972,6 +1972,20 @@ prueba('servidor: planificado (v29): oculto por ajustes, sin bloqueo al llamar a
   igual(plan({ token: pen }).ok, false, 'pendiente');
   igual(config(pen).planificador, { activa: false, probador: false, visible: false }, 'pendiente: nada');
 
+  // probarPlanPortal (solo el dueño): dice qué campos trae cada trabajo, sin nombres ni datos personales.
+  E.props.PLAN_PRUEBA = JSON.stringify([{ persona: 'Ana Prueba', fechas: ['2026-11-23'] }, { persona: 'Nadie', fechas: ['2026-11-24'] }]);
+  respuesta = { codigo: 200, texto: JSON.stringify({ ok: true, version: 1, trabajos: [
+    { ...TRABAJOS_PLAN[0], linea: '040', pkInicio: '1+000', pkFin: '2+000', extra: 1, personal: [{ lista: 'Secreta Persona' }], maquinas: [] }] }) };
+  E.registro.length = 0;
+  E.s.probarPlanPortal();
+  const log = E.registro.join('\n');
+  cierto(log.includes('1 trabajo(s)') && log.includes('"extra":1') && log.includes('"pkInicio":"1+000"'), log);
+  cierto(!log.includes('Secreta Persona') && !log.includes('Ana Prueba'), 'el registro no lleva nombres de personas');
+  E.props.PLAN_PRUEBA = '[]';
+  let sinCasos = '';
+  try { E.s.probarPlanPortal(); } catch (e) { sinCasos = e.message; }
+  cierto(sinCasos.includes('PLAN_PRUEBA'), 'sin casos explica qué falta');
+
   // Subir la lista de la oficina con cabecera conserva los ajustes del plan.
   E.props.CLAVE_ADMIN = 'clave-prueba';
   igual(E.post({ peticion: crypto.randomUUID(), accion: 'cargarLista', clave: 'clave-prueba',
@@ -2430,7 +2444,7 @@ prueba('servidor: solo estas funciones son públicas', async () => {
   const E = await servidorListo();
   const publicas = [...E.codigo.matchAll(/^function ([A-Za-z0-9]+)\s*\(/gm)].map((m) => m[1]).sort();
   igual(publicas, ['activarCopiaSemanal', 'activarResumenDiario', 'archivarEnvios', 'configurar', 'copiaSeguridad',
-    'doGet', 'doPost', 'enlaceRevision', 'reintentarPortal', 'resumenDiario', 'revisarRegistro'],
+    'doGet', 'doPost', 'enlaceRevision', 'probarPlanPortal', 'reintentarPortal', 'resumenDiario', 'revisarRegistro'],
   'una función nueva sin «_» la puede ejecutar cualquiera: o lleva «_» o empieza por soloDueno_ y se añade aquí');
   // Las de mantenimiento empiezan comprobando quién llama.
   publicas.filter((f) => !['doGet', 'doPost', 'revisarRegistro'].includes(f)).forEach((f) => {
@@ -2445,7 +2459,7 @@ prueba('servidor: desde una página web nadie ejecuta las funciones de mantenimi
   E.quien.activo = '';   // visitante anónimo, u otra cuenta de Gmail
   const antes = JSON.stringify(E.hojas);
   const lineas = E.registro.length;   // lo que escribió configurar() al preparar el servidor
-  for (const f of ['enlaceRevision', 'resumenDiario', 'copiaSeguridad', 'archivarEnvios', 'reintentarPortal',
+  for (const f of ['enlaceRevision', 'resumenDiario', 'copiaSeguridad', 'archivarEnvios', 'reintentarPortal', 'probarPlanPortal',
     'configurar', 'activarCopiaSemanal', 'activarResumenDiario']) {
     let error = '';
     try { E.s[f](); } catch (e) { error = e.message; }

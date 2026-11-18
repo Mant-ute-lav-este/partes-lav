@@ -888,6 +888,45 @@ function pedirPlan_(cuerpo) {
   return { trabajos: j.trabajos, personaPortal: j.persona || null, versionPlan: j.version == null ? null : j.version };
 }
 
+const CAMPOS_PLAN = ['id', 'fecha', 'plan', 'titulo', 'naturaleza', 'linea', 'via', 'vias', 'pkInicio', 'pkFin',
+  'aparato', 'sios', 'incidencia', 'personal', 'maquinas'];
+
+/**
+ * Para comprobar el portal con casos reales antes de activar el plan: ejecutar desde el editor (solo el
+ * dueño). Lee de las propiedades del script PLAN_PRUEBA = [{"persona":"Nombre como en la lista","fechas":["2026-11-23"]}]
+ * (los nombres no van en este archivo: el repositorio es público), pide el plan de solo lectura y
+ * escribe en el registro de ejecución QUÉ campos trae cada trabajo, sin nombres de personas ni datos
+ * personales. Sirve para ver si los campos se llaman como espera la app (linea, pkInicio, pkFin…).
+ */
+function probarPlanPortal() {
+  soloDueno_();
+  const casos = JSON.parse(props_().getProperty('PLAN_PRUEBA') || 'null');
+  if (!Array.isArray(casos) || !casos.length) throw new Error('Falta la propiedad PLAN_PRUEBA (ver el comentario de esta función).');
+  if (!portal_()) throw new Error('El portal no está configurado (PORTAL_URL y PORTAL_CLAVE).');
+  casos.forEach((c, i) => {
+    const rotulo = 'Caso ' + (i + 1) + ' (' + (c.fechas || []).join(',') + ')';
+    try {
+      const r = pedirPlan_({ accion: 'plan', fechas: fechasPlan_(c.fechas), persona: String(c.persona || '') });
+      const faltan = {};
+      const sobran = {};
+      let ejemplo = null;
+      r.trabajos.forEach((t) => {
+        CAMPOS_PLAN.forEach((k) => { if (!(k in t)) faltan[k] = (faltan[k] || 0) + 1; });
+        Object.keys(t).forEach((k) => { if (CAMPOS_PLAN.indexOf(k) < 0) sobran[k] = (sobran[k] || 0) + 1; });
+        if (!ejemplo && t.linea != null) ejemplo = { plan: t.plan, linea: t.linea, via: t.via, vias: t.vias, pkInicio: t.pkInicio, pkFin: t.pkFin, naturaleza: t.naturaleza };
+      });
+      Logger.log(rotulo + ': ' + r.trabajos.length + ' trabajo(s), versión ' + r.versionPlan +
+        ' · personal: ' + r.trabajos.reduce((n, t) => n + (Array.isArray(t.personal) ? t.personal.length : 0), 0) +
+        ' · máquinas: ' + r.trabajos.reduce((n, t) => n + (Array.isArray(t.maquinas) ? t.maquinas.length : 0), 0));
+      Logger.log('  campos que NO vienen (nº de trabajos): ' + JSON.stringify(faltan));
+      Logger.log('  campos que la app no usa: ' + JSON.stringify(sobran));
+      Logger.log('  ejemplo de los campos de ubicación: ' + JSON.stringify(ejemplo));
+    } catch (err) {
+      Logger.log(rotulo + ': ERROR ' + String((err && err.message) || err) + (err && err.motivo ? ' (' + err.motivo + ')' : ''));
+    }
+  });
+}
+
 /** Apunta un fallo del plan en Errores, como mucho una vez por hora y motivo (cada móvil lo pide al sincronizar). */
 function avisoPlan_(motivo, mensaje) {
   const cache = CacheService.getScriptCache();
