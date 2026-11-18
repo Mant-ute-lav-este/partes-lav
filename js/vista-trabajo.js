@@ -4,7 +4,8 @@
 import * as db from './db.js';
 import { procesarFoto } from './fotos.js';
 import { registrarFallo } from './fallos.js';
-import { esc, uuid, isoLocal, toast, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
+import { pendientesDelPlan, cargarDelPlan, detallePlan } from './plan.js';
+import { esc, uuid, isoLocal, toast, fmtFecha, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
 import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo } from './modelo.js';
 import { vCasoHer } from './vista-herbicida.js';
@@ -29,7 +30,53 @@ export function nuevoTrabajo() {
   }
   p.trabajos.push(trabajoNuevo(previo));
   estado.trabajoIdx = p.trabajos.length - 1;
+  estado.avisoPlan = [];
   ir('trabajo');
+}
+
+// ---------- Trabajos del plan del portal (js/plan.js) ----------
+
+/**
+ * «+ Añadir trabajo»: si al capataz le quedan trabajos planificados para el día de este parte, sale la
+ * hoja para elegir uno (o empezar en blanco); si no, la ficha en blanco, como siempre.
+ */
+export function pedirTrabajo() {
+  if (pendientesDelPlan(estado.plan, estado.parte, estado.planUsados).length) {
+    estado.preguntaOtro = false;
+    estado.hojaPlan = true;
+    render();
+    return;
+  }
+  nuevoTrabajo();
+}
+
+/** «Añadir y rellenar»: el trabajo del plan elegido en la hoja, ya relleno, y se abre su ficha. */
+export function anadirDelPlan(id) {
+  const p = estado.parte;
+  const t = pendientesDelPlan(estado.plan, p, estado.planUsados).find((x) => String(x.id) === String(id));
+  estado.hojaPlan = false;
+  if (!t) { render(); return; }
+  const avisos = cargarDelPlan(p, t, estado.config);
+  estado.trabajoIdx = p.trabajos.length - 1;
+  estado.avisoPlan = ['Rellenado desde el plan. Revisa y retoca lo que haga falta.', ...avisos];
+  ir('trabajo');
+}
+
+export function vHojaPlan() {
+  const p = estado.parte;
+  const pend = pendientesDelPlan(estado.plan, p, estado.planUsados);
+  if (!pend.length) return '';
+  return `
+  <div class="capa" data-action="cerrar-hoja-plan"><div class="hoja" data-stop>
+    <h2>${p.trabajos.length ? 'Añadir otro trabajo' : 'Añadir trabajo'}</h2>
+    <p class="nota">Planificado para ti el ${esc(fmtFecha(p.fecha))} · ${pend.length === 1 ? 'queda 1' : `quedan ${pend.length}`}. Elige uno.</p>
+    <div class="opciones-plan">
+      ${pend.map((t, i) => `<label class="check opcion-plan"><input type="radio" name="plan-elegido" value="${esc(String(t.id))}" ${i ? '' : 'checked'}>
+        <span><strong>${esc(t.titulo || `Trabajo ${t.id}`)}</strong><br><small>${esc(detallePlan(t))}</small></span></label>`).join('')}
+    </div>
+    <button class="btn primario grande" data-action="plan-anadir">Añadir y rellenar</button>
+    <button class="btn secundario grande" data-action="plan-blanco">Empezar en blanco (a mano)</button>
+  </div></div>`;
 }
 
 /**
@@ -225,6 +272,7 @@ export function vTrabajo() {
   return `
   ${cabeceraParte('volver-parte', 'Parte', `Trabajo ${i + 1} · ${esc(p.ref)}`)}
   <main class="contenido con-pie">
+    ${(estado.avisoPlan || []).length ? `<div class="aviso">${estado.avisoPlan.map(esc).join('<br>')}</div>` : ''}
     ${previo && sinTocar ? `
     <section class="tarjeta copiar">
       <p>¿Es del mismo corte que el trabajo ${i}?</p>
@@ -324,7 +372,8 @@ export function vTrabajo() {
   <input type="file" id="in-galeria" accept="image/*" multiple hidden>
   ${estado.fotoVista ? vFotoGrande() : ''}
   ${estado.origenFoto ? vOrigenFoto() : ''}
-  ${estado.preguntaOtro ? vPreguntaOtro(t) : ''}`;
+  ${estado.preguntaOtro ? vPreguntaOtro(t) : ''}
+  ${estado.hojaPlan ? vHojaPlan() : ''}`;
 }
 
 /** Al pulsar «Listo» en el último trabajo: ¿hay otro trabajo en la jornada? */

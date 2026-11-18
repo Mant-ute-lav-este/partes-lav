@@ -634,6 +634,89 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
   }
 });
 
+// Trabajos del portal de ejemplo (inventados), con la forma que contó Juan el 18/11/2026.
+const PLAN_EJ = {
+  bateo: {
+    id: 132, fecha: '2026-10-14', plan: 'FSP05', titulo: 'Bateo L040 V1 tramo 1', naturaleza: 'Bateo', linea: '040',
+    via: 'V1', vias: ['1'], pkInicio: '372+853', pkFin: '373+220', aparato: 'S2 CHI 2', sios: '900123', incidencia: null,
+    personal: [
+      { id: 'p1', nombre: 'Ana Prueba Pérez', corto: 'Ana Prueba', lista: 'Ana Prueba', empresa: 'UTE', habilitaciones: ['PSH'] },
+      { id: 'p2', nombre: 'Luis Ejemplo Sánchez', corto: 'Luis Ejemplo', lista: 'LUIS EJEMPLO', empresa: 'UTE', habilitaciones: [] },
+      { id: 'p3', nombre: 'Pepe Subcontrata Gil', corto: 'Pepe Subcontrata', lista: 'Pepe Subcontrata', empresa: 'COALVI', habilitaciones: ['ROC'] },
+    ],
+    maquinas: [{ descripcion: 'Bateadora', matricula: '99 71 3011 401-7' }, { descripcion: 'Chupona', matricula: '' }],
+  },
+  cuneta: {
+    id: '173', fecha: '2026-10-14', plan: 'FSP06', titulo: 'Limpieza de cunetas', naturaleza: 'Naturaleza Nueva', linea: 'L038',
+    via: 'V1-V2', vias: ['1', '2'], pkInicio: '', pkFin: '', aparato: '', sios: null, incidencia: '2654',
+    personal: [{ id: 'p2', lista: 'Luis Ejemplo', nombre: 'Luis Ejemplo Sánchez', corto: 'Luis Ejemplo', empresa: 'UTE' }], maquinas: [],
+  },
+};
+
+prueba('planificador: qué trabajos del plan quedan por añadir y cómo se rellena cada uno', () => {
+  const cfg = { ...ej.config, maquinas: [{ descripcion: 'Bateadora 08-475 (99713011401-7)' }, { descripcion: 'Furgoneta' }],
+    aparatos: [{ nombre: 'S2 CHI 2 ', pkInicio: '', pkFin: '' }], motivos: { infra: ['Limpieza'], super: ['Bateo', 'Revisión'] } };
+  const plan0 = { persona: 'Ana Prueba', dias: { '2026-10-14': [PLAN_EJ.cuneta, PLAN_EJ.bateo] } };
+  const nuevo = (tipo) => ({ ...ej[tipo === 'SUPER' ? 'parteSuper' : 'parteInfra'](), estado: 'borrador', trabajos: [],
+    personal: [modelo.persona({ nombre: 'Ana Prueba', categoria: 'Capataz' })], usaMaquinaria: null, maquinas: [] });
+
+  // Quedan: los del día del parte, primero los de su tipo (SUPER = FSP05, INFRA = FSP06), sin los ya añadidos.
+  const sup = nuevo('SUPER');
+  igual(plan.pendientesDelPlan(plan0, sup).map((t) => t.id), [132, '173'], 'SUPER: el de noche primero');
+  igual(plan.pendientesDelPlan(plan0, nuevo('INFRA')).map((t) => t.id), ['173', 132], 'INFRA: el de día primero');
+  igual(plan.pendientesDelPlan(plan0, sup, new Set(['132'])).map((t) => t.id), ['173'], 'sin los usados en otro parte');
+  igual(plan.pendientesDelPlan(plan0, { ...sup, fecha: '2026-10-15' }), [], 'otro día');
+  igual(plan.pendientesDelPlan(plan0, { ...sup, capataz: 'Otro Capataz' }), [], 'otro capataz (Cambiar de capataz)');
+  igual(plan.pendientesDelPlan(plan0, { ...sup, estado: 'cerrado' }), [], 'cerrado');
+  igual(plan.pendientesDelPlan(plan0, { ...sup, sinTrabajos: true }), [], 'jornada sin trabajos');
+  igual(plan.pendientesDelPlan(plan0, { ...ej.parteHerbicida(), estado: 'borrador' }), [], 'HERBICIDA no');
+  igual([plan.pendientesDelPlan(null, sup), plan.pendientesDelPlan({ persona: 'Ana Prueba' }, sup)], [[], []], 'sin plan');
+  // Usados en otros partes del mismo día (no en el mismo parte ni en sus revisiones, ni en otro día).
+  const otros = [
+    { ...ej.parteInfra(), id: 'a', ref: 'INF-1', fecha: '2026-10-14' },
+    { ...ej.parteInfra(), id: 'b', ref: 'INF-2', fecha: '2026-10-13', trabajos: [{ plan: ['500'] }] },
+    { ...sup, id: 'c', ref: sup.ref, trabajos: [{ plan: ['600'] }] },
+    { ...ej.parteMaqVia(), id: 'd', fecha: '2026-10-14' },
+  ];
+  igual([...plan.idsUsadosEnOtros(otros, { ...sup, id: 'x' })], ['172', '173'], 'usados');
+
+  // Cargar el bateo en el SUPER: trabajo relleno, personal y máquinas sumados sin repetir.
+  const avisos = plan.cargarDelPlan(sup, PLAN_EJ.bateo, cfg);
+  const t = sup.trabajos[0];
+  igual([t.plan, t.referencia, t.linea, t.via, t.aparato, t.pkInicio, t.pkFin, t.motivoActuacion, t.descripcion],
+    [['132'], { tipo: 'SIOS', codigo: '900123', motivo: '' }, '040', '1', 'S2 CHI 2 ', '372+853', '373+220', 'Bateo', 'Bateo L040 V1 tramo 1'], 'trabajo');
+  igual([t.finalizado, t.noRealizado, t.fotos, t.telefonema], [null, false, [], { numero: '', salida: '' }], 'lo demás, en blanco');
+  igual(sup.personal.map((x) => [x.nombre, x.otro, x.habilitacion]),
+    [['Ana Prueba', false, ''], ['Luis Ejemplo', false, ''], ['Pepe Subcontrata', true, '']], 'personal: el capataz no se repite; nombre de la lista; los de fuera, «añadido»');
+  igual(sup.personal[2].empresa, 'COALVI', 'empresa de la subcontrata');
+  igual([sup.usaMaquinaria, sup.maquinas], [true, [{ descripcion: 'Bateadora 08-475 (99713011401-7)', otro: false }, { descripcion: 'Chupona', otro: true }]],
+    'máquinas: la de la lista por matrícula/UIC; si no está, escrita');
+  igual(avisos, ['1 persona no está en la lista: va como «añadida».', '1 máquina no está en la lista: va escrita a mano.'], 'avisos');
+
+  // Segundo trabajo (otro grupo) en el mismo parte: incidencia, vías de SUPER, motivo que no está.
+  const avisos2 = plan.cargarDelPlan(sup, PLAN_EJ.cuneta, cfg);
+  const t2 = sup.trabajos[1];
+  igual([t2.plan, t2.referencia, t2.linea, t2.via, t2.pkInicio, t2.motivoActuacion],
+    [['173'], { tipo: 'INCIDENCIA', codigo: '2654', motivo: '' }, '038', '1, 2', '', ''], 'trabajo 2');
+  igual(sup.personal.length, 3, 'Luis no se repite');
+  igual(avisos2, ['Elige el motivo de actuación (en el plan: «Naturaleza Nueva»).'], 'avisos 2');
+  igual(plan.pendientesDelPlan(plan0, sup), [], 'ya no queda nada');
+
+  // En INFRA la vía es una sola: con dos en el plan, se deja para que la elija.
+  const inf = nuevo('INFRA');
+  const avisos3 = plan.cargarDelPlan(inf, PLAN_EJ.cuneta, { ...cfg, motivos: { infra: ['naturaleza nueva'] } });
+  igual([inf.trabajos[0].via, inf.trabajos[0].motivoActuacion], ['', 'naturaleza nueva'], 'INFRA: sin vía; motivo de la lista aunque cambien mayúsculas');
+  igual(avisos3, ['Elige la vía (en el plan: «V1-V2»).']);
+  // Sin referencia en el plan: el capataz la elige como siempre.
+  const inf2 = nuevo('INFRA');
+  plan.cargarDelPlan(inf2, { id: 9, fecha: '2026-10-14', titulo: 'X', vias: [] }, cfg);
+  igual([inf2.trabajos[0].referencia.tipo, inf2.trabajos[0].plan, inf2.trabajos[0].via], ['', ['9'], ''], 'sin datos');
+  // Datos raros del portal no rompen nada.
+  const inf3 = nuevo('INFRA');
+  plan.cargarDelPlan(inf3, { id: 10, linea: 'L999', pkInicio: 'km 3', personal: [{}, null], maquinas: null }, cfg);
+  igual([inf3.trabajos[0].linea, inf3.trabajos[0].pkInicio, inf3.personal.length], ['', '', 1], 'datos raros');
+});
+
 // ---------- referencia, carpeta y nombres ----------
 
 // ---------- parte HERBICIDA (campaña de herbicida, 0.30.0) ----------
@@ -2862,7 +2945,7 @@ async function pantalla(preparar, ...esperados) {
     vista: 'inicio', config: ej.config, perfil: perfilEjemplo(), reg: {}, otros: [], lista: [], parte: null, trabajoIdx: null,
     busqueda: '', otroAbierto: false, errores: [], menu: false, eligeMaquina: false, fotoVista: null, procesando: '',
     envio: null, preguntaOtro: false, preguntaExtras: false, repetir: null, avisoCopia: '', nCompartidas: 0, compartidas: null,
-    origenFoto: null, verCasos: false, buscaSios: '',
+    origenFoto: null, verCasos: false, buscaSios: '', plan: null, planUsados: new Set(), hojaPlan: false, avisoPlan: [],
   });
   preparar(estado);
   render();
@@ -3404,6 +3487,69 @@ async function abrirParteEnApp(p) {
   return fotos.length;
 }
 
+prueba('recorrido: «+ Añadir trabajo» ofrece lo planificado que queda, de uno en uno, y luego la ficha en blanco', async () => {
+  const { m, errores } = await appEnMarco();
+  // Fecha que no usa ningún otro parte de las pruebas: así nada cuenta como «ya usado en otro parte».
+  const fecha = '2031-05-20';
+  const p = { ...borrador(ej.parteSuper()), id: crypto.randomUUID(), ref: 'SUP-7701', fecha, trabajos: [], formato1: [],
+    personal: [modelo.persona({ nombre: 'Ana Prueba', categoria: 'Capataz' })], usaMaquinaria: null, maquinas: [] };
+  const texto = () => m.app.textContent;
+  const opciones = () => [...m.app.querySelectorAll('input[name="plan-elegido"]')];
+  try {
+    await abrirParteEnApp(p);
+    m.estado.config = { ...ej.config, motivos: { infra: [], super: ['Bateo'] } };
+    m.estado.plan = { persona: 'Ana Prueba', dias: { [fecha]: [PLAN_EJ.cuneta, PLAN_EJ.bateo] } };
+    m.render();
+    cierto(texto().includes('Tienes 2 trabajos planificados por añadir.'), 'aviso en Trabajos');
+
+    // La hoja: los dos (primero el de noche, que es SUPER), el primero marcado; se elige el segundo.
+    toca('[data-action="nuevo-trabajo"]');
+    igual(opciones().map((x) => [x.value, x.checked]), [['132', true], ['173', false]], 'dos opciones');
+    cierto(texto().includes('Bateo L040 V1 tramo 1') && texto().includes('SIOS 900123') && texto().includes('Empezar en blanco'), 'textos de la hoja');
+    opciones()[1].checked = true;
+    toca('[data-action="plan-anadir"]');
+    await esperar(() => m.estado.vista === 'trabajo', 'abre la ficha del trabajo');
+    igual(m.estado.parte.trabajos.map((t) => [t.plan, t.referencia.codigo, t.via]), [[['173'], '2654', '1, 2']], 'relleno');
+    cierto(texto().includes('Rellenado desde el plan') && texto().includes('«Naturaleza Nueva»'), 'avisos en la ficha');
+
+    // «Listo» → «Sí, añadir otro trabajo» → la hoja otra vez, solo con el que queda; ahora en blanco.
+    toca('[data-action="trabajo-listo"]');
+    toca('[data-action="nuevo-trabajo"]');
+    igual(opciones().map((x) => x.value), ['132'], 'solo el que queda');
+    toca('[data-action="plan-blanco"]');
+    await esperar(() => m.estado.parte.trabajos.length === 2 && texto().includes('Trabajo 2 ·'), 'trabajo en blanco');
+    igual([m.estado.vista, m.estado.parte.trabajos[1].plan, m.estado.hojaPlan], ['trabajo', [], false], 'en blanco');
+    cierto(!texto().includes('Rellenado desde el plan'), 'sin el aviso del plan');
+
+    // De vuelta al parte: queda 1. Se añade y ya no queda nada: personal y máquinas sumados.
+    toca('[data-action="volver-parte"]');
+    await esperar(() => m.estado.vista === 'parte', 'vuelve al parte');
+    cierto(texto().includes('Tienes 1 trabajo planificado por añadir.'), 'queda 1');
+    toca('[data-action="nuevo-trabajo"]');
+    toca('[data-action="cerrar-hoja-plan"]');
+    igual([m.estado.hojaPlan, m.estado.parte.trabajos.length], [false, 2], 'cerrar la hoja no añade nada');
+    toca('[data-action="nuevo-trabajo"]');
+    toca('[data-action="plan-anadir"]');
+    await esperar(() => m.estado.parte.trabajos.length === 3 && m.estado.vista === 'trabajo', 'el tercero');
+    igual(m.estado.parte.trabajos[2].plan, ['132']);
+    igual(m.estado.parte.personal.map((x) => x.nombre), ['Ana Prueba', 'Luis Ejemplo', 'Pepe Subcontrata'], 'personal sumado');
+    igual(m.estado.parte.usaMaquinaria, true, 'maquinaria');
+    toca('[data-action="volver-parte"]');
+    await esperar(() => m.estado.vista === 'parte', 'vuelve al parte');
+    cierto(!texto().includes('planificado por añadir'), 'sin aviso');
+    // Sin nada del plan, «+ Añadir otro trabajo» abre la ficha en blanco, como siempre.
+    toca('[data-action="nuevo-trabajo"]');
+    await esperar(() => m.estado.parte.trabajos.length === 4 && m.estado.vista === 'trabajo', 'ficha en blanco directa');
+    igual(m.estado.hojaPlan, false, 'sin hoja');
+    igual((await db.getParte(p.id)).trabajos.slice(0, 3).map((t) => t.plan), [['173'], [], ['132']], 'guardado en el móvil');
+    if (errores.length) throw new Error(`errores en la app: ${errores.splice(0).join(' | ')}`);
+  } finally {
+    await new Promise((r) => setTimeout(r, 700));   // que pase el guardado diferido del parte
+    Object.assign(m.estado, { plan: null, vista: 'inicio', parte: null, hojaPlan: false, avisoPlan: [] });
+    await db.borrarParte(p.id);
+  }
+});
+
 prueba('recorrido: cada tipo de parte se cierra, se envía y queda «enviado» (cola vacía, un solo envío)', async () => {
   const { f, errores } = await appEnMarco();
   const perfilAntes = await db.kvGet('perfil');
@@ -3916,6 +4062,7 @@ const ACCIONES_LIBRES = [
   'abrir-otro', 'cancelar-otro', 'editar-trabajo', 'ir-trabajo', 'volver-parte', 'trabajo-listo', 'cerrar-pregunta',
   'ver-foto', 'cerrar-foto', 'borrar-borrador', 'guardar-salir', 'cerrar-errores', 'reintentar-envio', 'enviar',
   'ver-pdf', 'corregir', 'origen-foto-volver', 'origen-foto-cerrar', 'origen-foto-hecho', 'abrir-casos', 'cerrar-casos',
+  'cerrar-hoja-plan',
 ];
 
 prueba('eventos: cada botón está apuntado como «toca el parte» o «no lo toca»', async () => {

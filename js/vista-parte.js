@@ -15,7 +15,8 @@ import { cabeceraParte, refParte, radio, vErrores } from './campos.js';
 import { seccionExtras, vPreguntaExtras } from './vista-extras.js';
 import { vParteMaq } from './vista-maquinaria.js';
 import { vParteHer } from './vista-herbicida.js';
-import { vFotoGrande, bloqueSinTrabajos } from './vista-trabajo.js';
+import { vFotoGrande, bloqueSinTrabajos, vHojaPlan } from './vista-trabajo.js';
+import { pendientesDelPlan } from './plan.js';
 import { vOrigenFoto } from './vista-origen-foto.js';
 
 // ---------- Parte ----------
@@ -82,6 +83,7 @@ export function vParte() {
       <h2>Trabajos <span class="contador">${p.trabajos.length}</span></h2>
       ${p.trabajos.length ? '' : '<p class="nota">Añade cada trabajo de la jornada por separado, con sus fotos.</p>'}
       ${p.trabajos.map(resumenTrabajo).join('')}
+      ${avisoPendientes(p)}
       <button class="btn anadir" data-action="nuevo-trabajo">${p.trabajos.length ? '+ Añadir otro trabajo' : '+ Añadir trabajo'}</button>
     </section>
 
@@ -105,7 +107,15 @@ export function vParte() {
   ${estado.fotoVista ? vFotoGrande() : ''}
   ${estado.origenFoto ? vOrigenFoto() : ''}
   ${estado.errores.length ? vErrores() : ''}
-  ${estado.preguntaExtras ? vPreguntaExtras() : ''}`;
+  ${estado.preguntaExtras ? vPreguntaExtras() : ''}
+  ${estado.hojaPlan ? vHojaPlan() : ''}`;
+}
+
+/** «Tienes N trabajos planificados por añadir»: que no se olvide ninguno (quedaría pendiente en el portal). */
+function avisoPendientes(p) {
+  const n = pendientesDelPlan(estado.plan, p, estado.planUsados).length;
+  if (!n) return '';
+  return `<div class="aviso">${n === 1 ? 'Tienes 1 trabajo planificado por añadir.' : `Tienes ${n} trabajos planificados por añadir.`}</div>`;
 }
 
 /** Medidas antiincendios (INFRA, SUPER y HERBICIDA): casillas de la lista de la oficina y «Otras». */

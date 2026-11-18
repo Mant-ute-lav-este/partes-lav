@@ -70,6 +70,7 @@ async function iniciar() {
     estado.config = await db.kvGet('config');
     estado.perfil = await db.kvGet('perfil');
     estado.otros = (await db.kvGet('otros')) || [];
+    estado.plan = (await db.kvGet('planDia')) || null;   // plan del portal (js/plan.js, CLAVE_PLAN)
     await db.kvSet('servidorUrl', SERVIDOR_URL);   // el service worker la lee para enviar en segundo plano
   } catch (e) {
     app.innerHTML = `<p class="error">No se puede usar el almacenamiento del móvil: ${esc(e.message)}</p>`;

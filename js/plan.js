@@ -5,7 +5,9 @@
 
 import * as db from './db.js';
 import { api } from './servidor.js';
-import { fechaLocal, isoLocal } from './util.js';
+import { fechaLocal, isoLocal, normaliza } from './util.js';
+import { LINEAS, persona, trabajoNuevo } from './modelo.js';
+import { pkValido, unirVias } from './validaciones.js';
 
 export const CLAVE_PLAN = 'planDia';
 export const TIEMPO_PLAN = 15000;   // el servidor no puede cortar la llamada al portal: corta la app
@@ -69,4 +71,144 @@ export async function descargarPlan(config, perfil, { ahora = new Date(), pedir 
 
 async function borrarPlan() {
   if (await db.kvGet(CLAVE_PLAN)) await db.kvSet(CLAVE_PLAN, null);
+}
+
+// ---------- Qué queda por añadir ----------
+
+/** Plan del portal que corresponde a cada tipo de parte: FSP06 es el día (INFRA) y FSP05 la noche (SUPER). */
+const PLAN_DE_TIPO = { INFRA: 'FSP06', SUPER: 'FSP05' };
+
+/** Ids del planificador ya puestos en los trabajos de un parte (como texto). */
+export function idsDelParte(p) {
+  return new Set(((p && p.trabajos) || []).flatMap((t) => (t && Array.isArray(t.plan) ? t.plan.map(String) : [])));
+}
+
+/**
+ * Ids ya puestos en OTROS partes de INFRA/SUPER del mismo día que hay en el móvil (p. ej. el de día y el
+ * de noche). No cuentan las revisiones del mismo parte (misma referencia): esas llevan los mismos trabajos.
+ */
+export function idsUsadosEnOtros(partes, parte) {
+  const s = new Set();
+  for (const x of partes || []) {
+    if (!x || x.id === parte.id || x.ref === parte.ref || x.fecha !== parte.fecha) continue;
+    if (x.tipo !== 'INFRA' && x.tipo !== 'SUPER') continue;
+    for (const id of idsDelParte(x)) s.add(id);
+  }
+  return s;
+}
+
+/**
+ * Trabajos del plan que el capataz aún puede añadir a este parte: los del día del parte, si el plan es
+ * suyo (si se cambió de capataz, no), sin los ya añadidos aquí ni en otro parte del día. Primero los de
+ * su tipo; Juan pidió enseñarle todo lo suyo.
+ */
+export function pendientesDelPlan(plan, parte, usados = new Set()) {
+  if (!plan || !plan.dias || !parte || parte.estado !== 'borrador' || parte.sinTrabajos) return [];
+  if (!PLAN_DE_TIPO[parte.tipo] || normaliza(plan.persona) !== normaliza(parte.capataz)) return [];
+  const ya = idsDelParte(parte);
+  const lista = (Array.isArray(plan.dias[parte.fecha]) ? plan.dias[parte.fecha] : [])
+    .filter((t) => t && t.id != null && !ya.has(String(t.id)) && !usados.has(String(t.id)));
+  const suyo = PLAN_DE_TIPO[parte.tipo];
+  return [...lista.filter((t) => t.plan === suyo), ...lista.filter((t) => t.plan !== suyo)];
+}
+
+/** Una línea para la lista de la hoja: plan, naturaleza, vías, aparato, PK, referencia y personas. */
+export function detallePlan(t) {
+  const vias = Array.isArray(t.vias) && t.vias.length ? `V${t.vias.join('-V')}` : '';
+  const pk = t.pkInicio ? `PK ${t.pkInicio}${t.pkFin ? ` a ${t.pkFin}` : ''}` : '';
+  const ref = t.sios ? `SIOS ${t.sios}` : t.incidencia ? `Incidencia ${t.incidencia}` : '';
+  const n = Array.isArray(t.personal) ? t.personal.length : 0;
+  return [t.plan, t.naturaleza, vias, t.aparato, pk, ref, n ? `${n} persona${n === 1 ? '' : 's'}` : '']
+    .filter(Boolean).map(String).join(' · ');
+}
+
+// ---------- Del plan al parte ----------
+
+const sinEspacios = (s) => normaliza(s).replace(/[\s\-.]/g, '');
+
+/** Persona del portal → la de nuestra lista (por `lista`, nombre completo o corto); si no está, «añadida». */
+export function personaDelPlan(x, trabajadores) {
+  if (!x || typeof x !== 'object') return null;
+  const claves = [x.lista, x.nombre, x.corto].filter(Boolean).map(normaliza);
+  const t = (trabajadores || []).find((y) => y && claves.includes(normaliza(y.nombre)));
+  if (t) return persona(t);
+  // Habilitación: la nuestra, no los códigos del portal (son informativos); de alguien de fuera, vacía.
+  const nombre = String(x.lista || x.corto || x.nombre || '').trim();
+  return nombre ? persona({ nombre, empresa: x.empresa || '', otro: true }) : null;
+}
+
+/** Máquina del portal → la de nuestra lista (la matrícula/UIC está dentro de la descripción, o la misma descripción). */
+export function maquinaDelPlan(m, maquinas) {
+  if (!m || typeof m !== 'object') return null;
+  const mat = sinEspacios(m.matricula);
+  const des = sinEspacios(m.descripcion);
+  const c = (maquinas || []).find((y) => {
+    const d = sinEspacios(y && y.descripcion);
+    return d && ((mat && d.includes(mat)) || (des && d === des));
+  });
+  if (c) return { descripcion: c.descripcion, otro: false };
+  const texto = [m.descripcion, m.matricula].map((s) => String(s || '').trim()).filter(Boolean).join(' · ');
+  return texto ? { descripcion: texto, otro: true } : null;
+}
+
+/** Trabajo nuevo relleno con lo que trae el plan. Lo que no encaja se deja vacío y se avisa. */
+function trabajoDelPlan(t, parte, cfg, previo, avisos) {
+  const x = trabajoNuevo(previo);
+  x.plan = [String(t.id)];
+  if (t.sios) x.referencia = { tipo: 'SIOS', codigo: String(t.sios), motivo: '' };
+  else if (t.incidencia) x.referencia = { tipo: 'INCIDENCIA', codigo: String(t.incidencia), motivo: '' };
+  const linea = (String(t.linea || '').match(/\d{3}/) || [''])[0];
+  if (LINEAS.includes(linea)) x.linea = linea;
+  const vias = (Array.isArray(t.vias) ? t.vias : []).map(String).filter((v) => /^[1-5]$/.test(v));
+  if (parte.tipo === 'SUPER' || vias.length === 1) x.via = unirVias(vias);
+  else if (vias.length > 1) avisos.push(`Elige la vía (en el plan: «${t.via || vias.join('-')}»).`);
+  if (t.aparato) {
+    const a = (cfg.aparatos || []).find((y) => y && sinEspacios(y.nombre) === sinEspacios(t.aparato));
+    x.aparato = a ? a.nombre : String(t.aparato);
+  }
+  if (pkValido(t.pkInicio)) x.pkInicio = String(t.pkInicio).trim();
+  if (pkValido(t.pkFin)) x.pkFin = String(t.pkFin).trim();
+  if (t.naturaleza) {
+    const lista = (cfg.motivos && cfg.motivos[parte.tipo === 'INFRA' ? 'infra' : 'super']) || [];
+    const m = lista.find((y) => normaliza(y) === normaliza(t.naturaleza));
+    if (m) x.motivoActuacion = m;
+    else avisos.push(`Elige el motivo de actuación (en el plan: «${t.naturaleza}»).`);
+  }
+  if (t.titulo) x.descripcion = String(t.titulo);
+  return x;
+}
+
+/**
+ * Añade al parte el trabajo `t` del plan: el trabajo relleno al final, y su personal y sus máquinas
+ * sumados a los del parte sin repetir (los trabajos de un mismo grupo los comparten). Cambia el parte y
+ * devuelve los avisos para el capataz (lo que tiene que revisar).
+ */
+export function cargarDelPlan(parte, t, config) {
+  const cfg = config || {};
+  const avisos = [];
+  const previo = parte.trabajos[parte.trabajos.length - 1] || null;
+  parte.trabajos.push(trabajoDelPlan(t, parte, cfg, previo, avisos));
+  const ya = new Set(parte.personal.map((y) => normaliza(y.nombre)));
+  let fuera = 0;
+  for (const x of Array.isArray(t.personal) ? t.personal : []) {
+    const y = personaDelPlan(x, cfg.trabajadores);
+    if (!y || ya.has(normaliza(y.nombre))) continue;
+    parte.personal.push(y);
+    ya.add(normaliza(y.nombre));
+    if (y.otro) fuera++;
+  }
+  if (fuera) avisos.push(fuera === 1 ? '1 persona no está en la lista: va como «añadida».' : `${fuera} personas no están en la lista: van como «añadidas».`);
+  if (!Array.isArray(parte.maquinas)) parte.maquinas = [];
+  const yaM = new Set(parte.maquinas.map((y) => normaliza(y.descripcion)));
+  let escritas = 0;
+  for (const m of Array.isArray(t.maquinas) ? t.maquinas : []) {
+    const y = maquinaDelPlan(m, cfg.maquinas);
+    if (!y || yaM.has(normaliza(y.descripcion))) continue;
+    parte.maquinas.push(y);
+    parte.usaMaquinaria = true;
+    yaM.add(normaliza(y.descripcion));
+    if (y.otro) escritas++;
+  }
+  if (escritas) avisos.push(escritas === 1 ? '1 máquina no está en la lista: va escrita a mano.' : `${escritas} máquinas no están en la lista: van escritas a mano.`);
+  return avisos;
 }
