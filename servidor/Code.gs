@@ -21,7 +21,7 @@
 // Número de esta versión del servidor. SUBIRLO en cada despliegue (el mismo que «Versión N» en
 // Gestionar implementaciones) y apuntarlo en el CHANGELOG. Sale en la lista que pide la app
 // (Menú → «Servidor: vN») y en la página de la URL: así se comprueba qué versión está en marcha.
-const VERSION_SERVIDOR = 28;
+const VERSION_SERVIDOR = 29;
 const ZONA = 'Europe/Madrid';
 const MAX_ADJUNTOS_BYTES = 24 * 1024 * 1024;   // Gmail admite 25 MB por correo
 const MAX_ARCHIVOS = 12;   // PDF, Datos y Fotos, más hasta 6 registros DRP de la bateadora (con margen)
@@ -45,14 +45,16 @@ const ACCIONES = {
   cargarLista: cargarLista_,
   fallo: registrarFallos_,
   salir: salir_,
+  planificado: planificado_,
 };
 
 // Acciones que se bloquean ellas mismas solo en los tramos cortos: enviar un parte con fotos
-// tarda segundos y, con el bloqueo puesto, dejaba esperando a todos los demás móviles.
-const SIN_BLOQUEO = { enviar: true };
+// tarda segundos y, con el bloqueo puesto, dejaba esperando a todos los demás móviles. Lo mismo
+// pedir el plan al portal: si el portal va lento no puede parar el envío de partes de nadie.
+const SIN_BLOQUEO = { enviar: true, planificado: true };
 
 // Acciones que llevan el token de sesión del móvil (las que llaman a usuarioDeSesion_).
-const CON_SESION = { estado: true, config: true, enviar: true, pin: true, fallo: true, salir: true };
+const CON_SESION = { estado: true, config: true, enviar: true, pin: true, fallo: true, salir: true, planificado: true };
 
 // Acciones sin sesión que llevan el correo (y algunas el PIN). Su forma se mira antes del bloqueo: una
 // ráfaga de peticiones con correos o PIN inventados al azar ya no deja «ocupado» a los demás móviles.
@@ -194,7 +196,8 @@ function configurar() {
   const ajustes = crearHoja_(libro, 'Ajustes', ['Clave', 'Valor']);
   // Los ajustes de la campaña de herbicida, si aún no están: la campaña empieza apagada.
   const claves = ajustes.getDataRange().getValues().map((f) => String(f[0]));
-  [['herbicidaActiva', 'no'], ['herbicidaProbadores', '']].forEach((a) => {
+  // Y los de la precarga del planificador (v29): también empieza apagada.
+  [['herbicidaActiva', 'no'], ['herbicidaProbadores', ''], ['planActiva', 'no'], ['planProbadores', '']].forEach((a) => {
     if (claves.indexOf(a[0]) < 0) ajustes.appendRow(a);
   });
   crearHoja_(libro, 'Errores', ['Recibido', 'Fecha', 'Usuario', 'Version', 'Tipo', 'Mensaje']);
@@ -713,6 +716,7 @@ function config_(d) {
       })),
       motivos: motivos,
       herbicida: herbicida_(aj, u.Email),
+      planificador: planificador_(aj, u.Email),
     },
   };
 }
@@ -726,6 +730,7 @@ function configVacia_() {
     capataces: [], trabajadores: [], maquinas: [], aparatos: [], antiincendios: [],
     maquinasVia: [], personalMaquinaria: [], vehiculos: [], motivos: { infra: [], super: [] },
     herbicida: herbicidaVacio_(),
+    planificador: { activa: false, probador: false, visible: false },
   };
 }
 
@@ -770,6 +775,116 @@ function herbicida_(aj, email) {
     });
   });
   return o;
+}
+
+// ---------- Precarga del planificador del portal (v29) ----------
+
+/**
+ * ¿Ve este usuario la precarga del plan? Igual que el herbicida: si planActiva dice «sí» o si su
+ * correo está en planProbadores. La lista de probadores nunca sale del servidor.
+ */
+function planificador_(aj, email) {
+  const activa = siNo_(aj.planActiva);
+  const probador = correosValidos_(aj.planProbadores).split(',').indexOf(String(email || '').toLowerCase()) >= 0;
+  return { activa: activa, probador: probador, visible: activa || probador };
+}
+
+const MAX_FECHAS_PLAN = 7;          // lo que admite el portal en una llamada
+const SEGUNDOS_CACHE_PLAN = 300;    // la misma petición en 5 minutos no vuelve a ir al portal
+const SEGUNDOS_AVISO_PLAN = 3600;   // un fallo del portal se apunta en Errores como mucho una vez por hora y motivo
+
+/**
+ * Trabajos planificados en el portal para el capataz y las fechas que pide el móvil
+ * ({ fechas: ['aaaa-mm-dd', …], persona? }). Va en dos tramos, como enviar_:
+ *  1. Con bloqueo (corto): sesión, ajustes y lista de trabajadores.
+ *  2. Sin bloqueo: la llamada al portal. UrlFetchApp no deja poner tiempo máximo; quien corta es la app.
+ * `persona` = el capataz del parte (hay «Cambiar de capataz») si está en la lista de trabajadores;
+ * si no, el nombre de la cuenta. El portal la busca por ese nombre (el de nuestra lista).
+ * Si el portal falla, no está configurado o no conoce a la persona: { trabajos: [], sinPlan: true,
+ * motivo } y nunca error, para que el capataz haga el parte a mano como siempre. Solo da error lo que
+ * es fallo de la app o de la cuenta (sesión, cuenta no activa, fechas mal).
+ */
+function planificado_(d) {
+  const fechas = fechasPlan_(d.fechas);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw ocupado_('El servidor está ocupado. Se reintentará.');
+  let u, ver, persona;
+  try {
+    u = usuarioDeSesion_(d.token, true);
+    ver = planificador_(ajustes_(), u.Email);
+    if (ver.visible) {
+      const pedida = String(d.persona || '').trim();
+      persona = pedida && tabla_('Trabajadores').filas.some((t) => String(t.Nombre) === pedida) ? pedida : String(u.Nombre);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  if (!ver.visible) return { visible: false, trabajos: [] };
+  const base = { visible: true, persona: persona, fechas: fechas };
+  if (!portal_()) return Object.assign(base, { trabajos: [], sinPlan: true, motivo: 'sinPortal' });
+
+  const cache = CacheService.getScriptCache();
+  const clave = 'plan:' + sha256_(persona + '|' + fechas.join(','));
+  const guardada = cache.get(clave);
+  if (guardada) return Object.assign(base, JSON.parse(guardada));
+
+  let r;
+  try {
+    r = pedirPlan_({ accion: 'plan', fechas: fechas, persona: persona });
+  } catch (err) {
+    const motivo = err && err.motivo === 'persona' ? 'persona' : 'portal';
+    avisoPlan_(motivo, persona + ' ' + fechas.join(',') + ': ' + String((err && err.message) || err));
+    return Object.assign(base, { trabajos: [], sinPlan: true, motivo: motivo });
+  }
+  // Solo se guarda lo que ha ido bien: tras un fallo, la siguiente sincronización vuelve a probar.
+  try { cache.put(clave, JSON.stringify(r), SEGUNDOS_CACHE_PLAN); } catch (x) { /* más de 100 KB: no se guarda */ }
+  return Object.assign(base, r);
+}
+
+/** Fechas que pide el móvil: 1 a MAX_FECHAS_PLAN, «aaaa-mm-dd», sin repetir. Si no, error. */
+function fechasPlan_(lista) {
+  if (!Array.isArray(lista)) throw new Error('Fechas del plan no válidas.');
+  const fechas = [];
+  lista.forEach((f) => {
+    const s = String(f || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new Error('Fechas del plan no válidas.');
+    if (fechas.indexOf(s) < 0) fechas.push(s);
+  });
+  if (!fechas.length || fechas.length > MAX_FECHAS_PLAN) throw new Error('Fechas del plan no válidas.');
+  return fechas;
+}
+
+/**
+ * Llama al portal y devuelve { trabajos, personaPortal, versionPlan }. Lanza error si no contesta «ok»;
+ * el de persona desconocida (404, codigo «persona») lleva err.motivo = 'persona'.
+ */
+function pedirPlan_(cuerpo) {
+  const c = portal_();
+  const r = UrlFetchApp.fetch(c.url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-clave': c.clave },
+    payload: JSON.stringify(cuerpo),
+    muteHttpExceptions: true,
+  });
+  const texto = r.getContentText();
+  let j = null;
+  try { j = JSON.parse(texto); } catch (e) { /* no es JSON: se trata como fallo */ }
+  if (r.getResponseCode() >= 300 || !j || !j.ok || !Array.isArray(j.trabajos)) {
+    const err = new Error('el portal contesta ' + r.getResponseCode() + ': ' + String((j && j.error) || texto).slice(0, 120));
+    if (j && j.codigo === 'persona') err.motivo = 'persona';
+    throw err;
+  }
+  return { trabajos: j.trabajos, personaPortal: j.persona || null, versionPlan: j.version == null ? null : j.version };
+}
+
+/** Apunta un fallo del plan en Errores, como mucho una vez por hora y motivo (cada móvil lo pide al sincronizar). */
+function avisoPlan_(motivo, mensaje) {
+  const cache = CacheService.getScriptCache();
+  const k = 'plan-aviso:' + motivo;
+  if (cache.get(k)) return;
+  try { cache.put(k, '1', SEGUNDOS_AVISO_PLAN); } catch (x) { /* sin caché: se apunta igual */ }
+  apuntarError_('plan', motivo + ' · ' + mensaje);
 }
 
 /** «sí», «Sí», «SI», «true», «1»… → true. Cualquier otra cosa (también vacío) → false. */

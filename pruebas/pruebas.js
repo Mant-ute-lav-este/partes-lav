@@ -1554,6 +1554,7 @@ prueba('servidor: subir la lista cambia solo los ajustes que trae y conserva los
     nombre: 'Lista 2', fecha: '2026-11-04', admin: 'nueva@ejemplo.test',
     jefatura: 'J', ambito: 'A', empresa: 'E', lineaInfra: 'L040', lineaSuper: 'L038',
     herbicidaActiva: 'no', herbicidaProbadores: '',   // los pone configurar() (v28)
+    planActiva: 'no', planProbadores: '',             // los pone configurar() (v29)
   }), 'cambia lo de la lista, conserva «copia» y el ajuste que no conoce');
   const claves = E.hojas.Ajustes._d.slice(1).map((f) => f[0]).filter(Boolean);
   igual(claves.length, new Set(claves).size, 'sin claves repetidas en la hoja');
@@ -1628,6 +1629,113 @@ prueba('servidor: listas de herbicida (v28): se cargan y solo las recibe quien v
   // Subir la lista de la oficina con cabecera no toca los ajustes de la campaña.
   igual(pedir({ config: { formato: 'config-partes-lav', nombre: 'L', cabecera: {} } }).ok, true);
   igual(E.s.ajustes_().herbicidaActiva, 'sí', 'la cabecera conserva herbicidaActiva');
+});
+
+// Plan del portal (v29). Datos inventados: el repositorio es público.
+const TRABAJOS_PLAN = [
+  { id: '172', fecha: '2026-11-23', plan: 'FSP06', titulo: 'Reparación de cerramiento', naturaleza: 'Reparación',
+    vias: ['1'], sios: '900123', incidencia: null, personal: [{ id: 'p1', lista: 'Ana Prueba' }], maquinas: [] },
+];
+
+prueba('servidor: planificado (v29): oculto por ajustes, sin bloqueo al llamar al portal y nunca error al capataz', async () => {
+  const E = await servidorListo();
+  const ajuste = (clave, valor) => { E.hojas.Ajustes._d.find((f) => f[0] === clave)[1] = valor; };
+  const config = (token = E.token) => E.post({ accion: 'config', token, peticion: crypto.randomUUID() }).config;
+  const plan = (o = {}) => E.post({ accion: 'planificado', token: E.token, peticion: crypto.randomUUID(), fechas: ['2026-11-23'], ...o });
+  E.hojas.Trabajadores.appendRow(['Ana Prueba', 'UTE', '', '']);
+  E.hojas.Trabajadores.appendRow(['Benito Prueba', 'UTE', '', '']);
+  E.props.PORTAL_URL = 'https://portal.simulado/api';
+  E.props.PORTAL_CLAVE = 'clave-portal';
+  let bloqueadoAlPortal = null;
+  let respuesta = { codigo: 200, texto: JSON.stringify({ ok: true, version: 1, persona: { id: 'p1', corto: 'Ana Prueba' }, trabajos: TRABAJOS_PLAN }) };
+  E.g.alPortal = () => { bloqueadoAlPortal = E.bloqueado(); if (respuesta instanceof Error) throw respuesta; return respuesta; };
+
+  // configurar() deja los dos ajustes, apagado, una sola vez.
+  igual([E.s.ajustes_().planActiva, E.s.ajustes_().planProbadores], ['no', '']);
+  E.s.configurar();
+  igual(E.hojas.Ajustes._d.filter((f) => f[0] === 'planActiva').length, 1, 'planActiva una sola vez');
+
+  // Apagado y sin ser probador: config lo dice y planificado no llama al portal.
+  igual(config().planificador, { activa: false, probador: false, visible: false }, 'apagado');
+  let r = plan();
+  igual([r.ok, r.visible, r.trabajos], [true, false, []], 'oculto');
+  igual(E.portal.length, 0, 'sin llamada al portal');
+
+  // Probador: llama al portal con el nombre de la cuenta, sin el bloqueo puesto.
+  ajuste('planProbadores', 'otro@ejemplo.test, ANA@ejemplo.test');
+  igual(config().planificador, { activa: false, probador: true, visible: true }, 'probador');
+  cierto(!JSON.stringify(config()).includes('otro@ejemplo.test'), 'la lista de probadores no sale');
+  r = plan({ fechas: ['2026-11-23', '2026-11-24', '2026-11-23'] });
+  igual(r.ok, true, r.error);
+  igual([r.visible, r.sinPlan, r.persona], [true, undefined, 'Ana Prueba']);
+  igual(r.trabajos, TRABAJOS_PLAN, 'trabajos tal cual');
+  igual(r.versionPlan, 1);
+  igual(E.portal.length, 1, 'una llamada');
+  igual(E.portal[0].url, 'https://portal.simulado/api');
+  igual(E.portal[0].o.headers, { 'x-clave': 'clave-portal' });
+  igual(JSON.parse(E.portal[0].o.payload), { accion: 'plan', fechas: ['2026-11-23', '2026-11-24'], persona: 'Ana Prueba' }, 'sin fechas repetidas');
+  igual(bloqueadoAlPortal, false, 'bloqueo durante la llamada al portal');
+  igual(E.bloqueado(), false, 'bloqueo al terminar');
+
+  // Repetir lo mismo en 5 minutos no vuelve a llamar al portal.
+  igual(plan({ fechas: ['2026-11-23', '2026-11-24'] }).trabajos, TRABAJOS_PLAN, 'de la caché');
+  igual(E.portal.length, 1, 'sin otra llamada');
+
+  // Persona: la del parte si está en la lista de trabajadores; si no, la de la cuenta.
+  plan({ persona: 'Benito Prueba' });
+  igual(JSON.parse(E.portal.at(-1).o.payload).persona, 'Benito Prueba', 'capataz del parte');
+  plan({ persona: 'Inventado Nadie', fechas: ['2026-11-25'] });
+  igual(JSON.parse(E.portal.at(-1).o.payload).persona, 'Ana Prueba', 'nombre que no está: el de la cuenta');
+
+  // Fechas mal: error (eso es un fallo de la app, no del portal).
+  for (const f of [[], ['23/11/2026'], 'x', Array(8).fill(0).map((_, i) => '2026-11-0' + (i + 1))]) {
+    igual(plan({ fechas: f }).ok, false, 'fechas ' + JSON.stringify(f));
+  }
+
+  // El portal falla de cualquier forma: ok, sin trabajos, sinPlan, y un solo aviso por hora en Errores.
+  const errores = () => E.hojas.Errores._d.filter((f) => f[4] === 'plan').length;
+  const casos = [
+    [{ codigo: 404, texto: JSON.stringify({ ok: false, codigo: 'persona', error: 'Persona no encontrada' }) }, 'persona'],
+    [{ codigo: 500, texto: JSON.stringify({ ok: false, codigo: 'servidor', error: 'roto' }) }, 'portal'],
+    [{ codigo: 200, texto: '<html>no es JSON</html>' }, 'portal'],
+    [new Error('tiempo agotado'), 'portal'],
+  ];
+  let dia = 1;
+  for (const [resp, motivo] of casos) {
+    respuesta = resp;
+    r = plan({ fechas: ['2026-12-0' + dia++] });
+    igual([r.ok, r.sinPlan, r.motivo, r.trabajos], [true, true, motivo, []], 'falla ' + motivo);
+  }
+  igual(errores(), 2, 'un aviso por motivo (persona y portal), no uno por llamada');
+  // Un fallo no se guarda en la caché: al volver el portal, la siguiente llamada ya trae el plan.
+  respuesta = { codigo: 200, texto: JSON.stringify({ ok: true, trabajos: TRABAJOS_PLAN }) };
+  igual(plan({ fechas: ['2026-12-01'] }).trabajos, TRABAJOS_PLAN, 'tras un fallo');
+
+  // Sin portal configurado: sinPlan, sin llamar.
+  delete E.props.PORTAL_URL;
+  const n = E.portal.length;
+  r = plan({ fechas: ['2026-12-09'] });
+  igual([r.ok, r.sinPlan, r.motivo], [true, true, 'sinPortal']);
+  igual(E.portal.length, n, 'sin llamada');
+  E.props.PORTAL_URL = 'https://portal.simulado/api';
+
+  // Activo para todos.
+  ajuste('planProbadores', '');
+  ajuste('planActiva', 'sí');
+  igual(config().planificador.visible, true, 'activo');
+
+  // Sesión mala o cuenta no activa: error, como las demás acciones con sesión.
+  igual(plan({ token: 'f'.repeat(128) }).ok, false, 'token inventado');
+  E.hojas.Usuarios.appendRow(['pen@ejemplo.test', 'Pendiente Prueba', 'pendiente', 's', 'h', '0', '0', '2026-01-01', '']);
+  const pen = E.s.crearSesion_('pen@ejemplo.test');
+  igual(plan({ token: pen }).ok, false, 'pendiente');
+  igual(config(pen).planificador, { activa: false, probador: false, visible: false }, 'pendiente: nada');
+
+  // Subir la lista de la oficina con cabecera conserva los ajustes del plan.
+  E.props.CLAVE_ADMIN = 'clave-prueba';
+  igual(E.post({ peticion: crypto.randomUUID(), accion: 'cargarLista', clave: 'clave-prueba',
+    config: { formato: 'config-partes-lav', nombre: 'L', cabecera: {} } }).ok, true);
+  igual(E.s.ajustes_().planActiva, 'sí', 'la cabecera conserva planActiva');
 });
 
 prueba('servidor: envía un parte sin tener bloqueado al resto', async () => {

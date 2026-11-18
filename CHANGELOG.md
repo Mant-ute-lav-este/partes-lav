@@ -2,6 +2,13 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## Servidor v29 · 2026-11-18 (preparado en la rama `planificador`, SIN DESPLEGAR)
+- **Precarga del planificador del portal, lado del servidor** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 1). Para los capataces no cambia nada hasta que la app lo use y se active.
+- Acción nueva **`planificado`** (con sesión, cuenta activa): `{ fechas: ['aaaa-mm-dd', …] (1 a 7), persona? }` → `{ visible, persona, fechas, trabajos, personaPortal, versionPlan }`. Llama al portal con `{ accion: 'plan', fechas, persona }` (misma `PORTAL_URL`/`PORTAL_CLAVE` que los partes). `persona` = la que manda el móvil si está en Trabajadores; si no, el nombre de la cuenta.
+- La llamada al portal va **sin el bloqueo** del servidor (como el correo de `enviar`): un portal lento no frena los partes de nadie. La misma persona y fechas se guardan 5 min en la caché.
+- **Nunca error al capataz por el portal:** si falla, no está configurado o no conoce a la persona (404 `codigo: persona`), contesta `ok` con `trabajos: []`, `sinPlan: true` y `motivo` (`portal`, `persona`, `sinPortal`). Se apunta en Errores (tipo `plan`) como mucho una vez por hora y motivo. Los fallos no se guardan en la caché.
+- Ajustes nuevos **planActiva** (`sí`/`no`) y **planProbadores** (correos), como los del herbicida; `configurar()` los añade apagados. `config` trae `planificador: { activa, probador, visible }`; si no es visible, `planificado` no llama al portal.
+
 ## 0.30.1 · 2026-11-12
 - Parte INFRA: vuelve «Jornada nocturna», igual que en SUPER. Si el parte se abre entre las 00:00 y las 07:00, sale con la fecha de ayer y la casilla marcada (un parte de noche se había contado en el día siguiente). La guía de instalación la enseña también en INFRA.
 
