@@ -73,6 +73,12 @@ async function borrarPlan() {
   if (await db.kvGet(CLAVE_PLAN)) await db.kvSet(CLAVE_PLAN, null);
 }
 
+/** ¿El trabajo viene del plan del portal? */
+export const esPlanificado = (t) => Boolean(t && Array.isArray(t.plan) && t.plan.length);
+
+/** «Planificado · 172» (o «· 172, 173»): la marca que sale en la ficha y en la lista de trabajos. */
+export const marcaPlan = (t) => `Planificado · ${t.plan.join(', ')}`;
+
 // ---------- Qué queda por añadir ----------
 
 /** Plan del portal que corresponde a cada tipo de parte: FSP06 es el día (INFRA) y FSP05 la noche (SUPER). */

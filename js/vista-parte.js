@@ -16,7 +16,7 @@ import { seccionExtras, vPreguntaExtras } from './vista-extras.js';
 import { vParteMaq } from './vista-maquinaria.js';
 import { vParteHer } from './vista-herbicida.js';
 import { vFotoGrande, bloqueSinTrabajos, vHojaPlan } from './vista-trabajo.js';
-import { pendientesDelPlan } from './plan.js';
+import { pendientesDelPlan, esPlanificado, marcaPlan } from './plan.js';
 import { vOrigenFoto } from './vista-origen-foto.js';
 
 // ---------- Parte ----------
@@ -156,7 +156,7 @@ export function resumenTrabajo(t, i) {
   return `
   <button class="item item-trabajo ${faltas.length ? 'incompleto' : 'completo'}" data-action="editar-trabajo" data-i="${i}">
     <span class="num">${faltas.length ? i + 1 : '✓'}</span>
-    <span class="item-info"><strong>${esc(textoReferencia(t) || 'Sin referencia todavía')}</strong>
+    <span class="item-info"><strong>${esc(textoReferencia(t) || 'Sin referencia todavía')}</strong>${esPlanificado(t) ? ` <span class="mini">${esc(marcaPlan(t))}</span>` : ''}
       ${ubic ? `<br><small>${esc(ubic)}</small>` : ''}
       <br><small>${fin} · fotos: ${n('antes')} antes, ${n('durante')} durante, ${n('despues')} después${sinFotos}</small>
       <br>${faltas.length

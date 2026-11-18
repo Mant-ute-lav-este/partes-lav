@@ -54,7 +54,7 @@ export const ACCIONES_BORRADOR = new Set([
   'nuevo-tajo', 'quitar-tajo', 'foto', 'foto-formato', 'anadir-drp', 'quitar-drp', 'borrar-foto',
   'borrar-parte', 'cerrar-parte', 'origen-foto-movil', 'origen-foto-whatsapp',
   'nueva-ocupacion', 'quitar-ocupacion', 'elegir-caso', 'nuevo-producto', 'quitar-producto',
-  'anadir-caso', 'anadir-caso-mano', 'plan-anadir', 'plan-blanco',
+  'anadir-caso', 'anadir-caso-mano', 'plan-anadir', 'plan-blanco', 'plan-no-hecho',
 ]);
 
 const esBorrador = () => Boolean(estado.parte && estado.parte.estado === 'borrador');
@@ -605,6 +605,18 @@ export async function onClick(e) {
       break;
     }
     case 'plan-blanco': estado.hojaPlan = false; nuevoTrabajo(); break;
+    case 'plan-no-hecho': {
+      // Trabajo del plan que no se hizo: queda como «No realizado» y se pide el motivo (no se quita).
+      const t = trabajoActual();
+      if (!t) break;
+      t.finalizado = false;
+      t.noRealizado = true;
+      guardarPronto();
+      render();
+      const sel = app.querySelector('[data-motivo-lista]');
+      if (sel) sel.scrollIntoView({ block: 'center' });
+      break;
+    }
     case 'cerrar-hoja-plan': estado.hojaPlan = false; render(); break;
     case 'editar-trabajo':
     case 'ir-trabajo': estado.trabajoIdx = i; ir('trabajo'); break;

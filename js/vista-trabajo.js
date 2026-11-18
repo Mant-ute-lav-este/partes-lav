@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import { procesarFoto } from './fotos.js';
 import { registrarFallo } from './fallos.js';
-import { pendientesDelPlan, cargarDelPlan, detallePlan } from './plan.js';
+import { pendientesDelPlan, cargarDelPlan, detallePlan, esPlanificado, marcaPlan } from './plan.js';
 import { esc, uuid, isoLocal, toast, fmtFecha, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
 import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo } from './modelo.js';
@@ -272,6 +272,7 @@ export function vTrabajo() {
   return `
   ${cabeceraParte('volver-parte', 'Parte', `Trabajo ${i + 1} · ${esc(p.ref)}`)}
   <main class="contenido con-pie">
+    ${esPlanificado(t) ? `<p class="nota"><span class="mini">${esc(marcaPlan(t))}</span> Trabajo del planificador del portal.</p>` : ''}
     ${(estado.avisoPlan || []).length ? `<div class="aviso">${estado.avisoPlan.map(esc).join('<br>')}</div>` : ''}
     ${previo && sinTocar ? `
     <section class="tarjeta copiar">
@@ -365,7 +366,10 @@ export function vTrabajo() {
       <p class="falta">Saldrá en rojo en el PDF y en el correo para que la oficina lo vea.</p>` : ''}`}
     </section>
 
-    <button class="btn peligro-texto" data-action="borrar-trabajo">Eliminar este trabajo</button>
+    ${esPlanificado(t) ? `
+    ${t.noRealizado ? '' : '<button class="btn secundario" data-action="plan-no-hecho">No se hizo…</button>'}
+    <button class="btn peligro-texto" data-action="borrar-trabajo">Lo he añadido por error: quitarlo</button>`
+    : '<button class="btn peligro-texto" data-action="borrar-trabajo">Eliminar este trabajo</button>'}
   </main>
   <footer class="pie"><button class="btn primario grande" data-action="trabajo-listo">Listo</button></footer>
   <input type="file" id="in-camara" accept="image/*" capture="environment" hidden>
@@ -508,7 +512,11 @@ export async function borrarTrabajo() {
   const p = estado.parte;
   const t = trabajoActual();
   const que = p.tipo === 'HERBICIDA' ? `el caso ${estado.trabajoIdx + 1} (SIOS ${t.referencia.codigo || '¿?'})` : `el trabajo ${estado.trabajoIdx + 1}`;
-  if (!confirm(`¿Eliminar ${que} y sus fotos?`)) return;
+  // Un trabajo del plan no se quita si no se hizo («No se hizo»): solo si se añadió por error.
+  const pregunta = esPlanificado(t)
+    ? `¿Quitar ${que} del parte y sus fotos? Úsalo solo si lo has añadido por error: volverá a la lista de planificados. Si no se hizo, cancela y pulsa «No se hizo».`
+    : `¿Eliminar ${que} y sus fotos?`;
+  if (!confirm(pregunta)) return;
   for (const f of t.fotos) await db.borrarFoto(f.id);
   p.trabajos.splice(estado.trabajoIdx, 1);
   estado.trabajoIdx = null;

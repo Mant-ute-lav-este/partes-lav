@@ -106,6 +106,11 @@ export function textoReferencia(t) {
   return '';
 }
 
+/** Ids del planificador del portal del trabajo: «Plan 172» o «Plan 172, 173»; '' si se añadió a mano. */
+export function textoPlan(t) {
+  return t && Array.isArray(t.plan) && t.plan.length ? `Plan ${t.plan.join(', ')}` : '';
+}
+
 /** Foto de galería cuyo archivo no traía la fecha original: se usó la fecha del archivo. */
 export const sinFechaOriginal = (x) => x.origen === 'galeria' && x.fuenteFecha === 'archivo';
 
@@ -306,7 +311,7 @@ export async function generarPDF(parte, config, versionApp = '', leerFoto = null
     { t: '¿FIN?', w: 17, a: 'center' }, { t: 'DESCRIPCIÓN', w: AN - 216 - ANCHO_VIA - (conCoste ? ANCHO_COSTE : 0) },
   ], parte.trabajos.map((t, i) => [
     String(i + 1),
-    textoReferencia(t),
+    [textoReferencia(t), textoPlan(t)].filter(Boolean).join('\n'),   // el plan, debajo (los partes a mano, igual que siempre)
     ...(conCoste ? [t.tipoCoste || '-'] : []),
     t.pidame,
     t.sinVia ? 'No ocupa vía' : [t.telefonema?.numero && `Ent. ${t.telefonema.numero}`, t.telefonema?.salida && `Sal. ${t.telefonema.salida}`, t.telefonema?.hora].filter(Boolean).join('\n'),

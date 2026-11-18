@@ -4,7 +4,7 @@
 
 import * as util from '../js/util.js';
 import * as db from '../js/db.js';
-import { textoReferencia, generarPDF } from '../js/pdf.js';
+import { textoReferencia, textoPlan, generarPDF } from '../js/pdf.js';
 import { carpetaDestino, nombreBase, prepararEnvio, archivosParaServidor } from '../js/envio.js';
 import { esHeic, procesarFoto } from '../js/fotos.js';
 import { procesarSalida, descartarDelMovil } from '../js/salida.js';
@@ -715,6 +715,14 @@ prueba('planificador: qué trabajos del plan quedan por añadir y cómo se relle
   const inf3 = nuevo('INFRA');
   plan.cargarDelPlan(inf3, { id: 10, linea: 'L999', pkInicio: 'km 3', personal: [{}, null], maquinas: null }, cfg);
   igual([inf3.trabajos[0].linea, inf3.trabajos[0].pkInicio, inf3.personal.length], ['', '', 1], 'datos raros');
+});
+
+prueba('planificador: el id del plan sale en el PDF y en el correo; un trabajo a mano, igual que siempre', async () => {
+  igual([textoPlan({ plan: ['172'] }), textoPlan({ plan: ['172', '173'] }), textoPlan({ plan: [] }), textoPlan({})],
+    ['Plan 172', 'Plan 172, 173', '', ''], 'texto del plan');
+  const foto = await jpeg();
+  const r = await prepararEnvio(ej.parteInfra(), ej.config, async () => foto, 'prueba');
+  cierto(r.cuerpo.includes('SIOS S-1 [RREE] [plan 172, 173]; Limpieza de cuneta.'), r.cuerpo);
 });
 
 // ---------- referencia, carpeta y nombres ----------
@@ -3542,6 +3550,32 @@ prueba('recorrido: «+ Añadir trabajo» ofrece lo planificado que queda, de uno
     await esperar(() => m.estado.parte.trabajos.length === 4 && m.estado.vista === 'trabajo', 'ficha en blanco directa');
     igual(m.estado.hojaPlan, false, 'sin hoja');
     igual((await db.getParte(p.id)).trabajos.slice(0, 3).map((t) => t.plan), [['173'], [], ['132']], 'guardado en el móvil');
+    // Un trabajo a mano se elimina como siempre.
+    cierto(m.app.querySelector('[data-action="borrar-trabajo"]') && !m.app.querySelector('[data-action="plan-no-hecho"]'), 'a mano: Eliminar');
+    toca('[data-action="volver-parte"]');
+    await esperar(() => m.estado.vista === 'parte', 'vuelve al parte');
+    cierto(texto().includes('Planificado · 173') && texto().includes('Planificado · 132'), 'marca en la lista de trabajos');
+
+    // Ficha de un trabajo del plan: marca, «No se hizo» y, por si se añadió por error, quitarlo con aviso.
+    toca('[data-action="editar-trabajo"][data-i="0"]');
+    await esperar(() => m.estado.vista === 'trabajo' && texto().includes('Trabajo 1 ·'), 'ficha del trabajo 1');
+    cierto(texto().includes('Planificado · 173'), 'marca en la ficha');
+    cierto(!texto().includes('Eliminar este trabajo'), 'sin «Eliminar»');
+    toca('[data-action="plan-no-hecho"]');
+    const t0 = m.estado.parte.trabajos[0];
+    igual([t0.noRealizado, t0.finalizado], [true, false], '«No se hizo» = No realizado');
+    cierto(texto().includes('¿Por qué no se ha realizado?') && !m.app.querySelector('[data-action="plan-no-hecho"]'), 'pide el motivo');
+    let pregunta = '';
+    m.app.ownerDocument.defaultView.confirm = (q) => { pregunta = q; return false; };
+    toca('[data-action="borrar-trabajo"]');
+    await new Promise((r) => setTimeout(r, 50));
+    cierto(pregunta.includes('volverá a la lista de planificados'), pregunta);
+    igual(m.estado.parte.trabajos.length, 4, 'cancelado: no se quita');
+    m.app.ownerDocument.defaultView.confirm = () => true;
+    toca('[data-action="borrar-trabajo"]');
+    await esperar(() => m.estado.vista === 'parte', 'quitado');
+    igual(m.estado.parte.trabajos.map((t) => t.plan.join()), ['', '132', ''], 'quitado el 173');
+    cierto(texto().includes('Tienes 1 trabajo planificado por añadir.'), 'vuelve a quedar pendiente');
     if (errores.length) throw new Error(`errores en la app: ${errores.splice(0).join(' | ')}`);
   } finally {
     await new Promise((r) => setTimeout(r, 700));   // que pase el guardado diferido del parte
