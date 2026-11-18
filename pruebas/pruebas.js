@@ -715,6 +715,34 @@ prueba('planificador: qué trabajos del plan quedan por añadir y cómo se relle
   const inf3 = nuevo('INFRA');
   plan.cargarDelPlan(inf3, { id: 10, linea: 'L999', pkInicio: 'km 3', personal: [{}, null], maquinas: null }, cfg);
   igual([inf3.trabajos[0].linea, inf3.trabajos[0].pkInicio, inf3.personal.length], ['', '', 1], 'datos raros');
+  // Si el capataz ya dijo «No» a la maquinaria, no se le cambia: aviso.
+  const noMaq = { ...nuevo('SUPER'), usaMaquinaria: false };
+  const av = plan.cargarDelPlan(noMaq, PLAN_EJ.bateo, cfg);
+  igual([noMaq.usaMaquinaria, noMaq.maquinas], [false, []], 'respeta el «No»');
+  cierto(av.some((x) => x.includes('pone que no se ha usado')), av.join(' | '));
+  // Listas que pasa la pantalla: catálogo con los «otros» del capataz y máquinas de equiposCfg.
+  const conListas = nuevo('SUPER');
+  plan.cargarDelPlan(conListas, PLAN_EJ.bateo, cfg, {
+    trabajadores: [...cfg.trabajadores, { nombre: 'Pepe Subcontrata', empresa: 'COALVI', habilitacion: 'H9', categoria: 'Peón', otro: true }],
+    maquinas: [{ descripcion: 'Chupona' }],
+  });
+  igual(conListas.personal.find((x) => x.nombre === 'Pepe Subcontrata').habilitacion, 'H9', 'el «otro» guardado, con sus datos');
+  igual(conListas.maquinas, [{ descripcion: 'Bateadora · 99 71 3011 401-7', otro: true }, { descripcion: 'Chupona', otro: false }], 'máquinas de la lista pasada');
+  // El capataz se compara sin mayúsculas ni espacios de más.
+  igual(plan.pendientesDelPlan({ ...plan0, persona: ' ana  PRUEBA ' }, nuevo('SUPER')).length, 2, 'capataz escrito de otra forma');
+
+  // Quitar un trabajo añadido por error: se va lo que trajo y no necesita otro trabajo del plan del parte.
+  const q = nuevo('SUPER');
+  plan.cargarDelPlan(q, PLAN_EJ.bateo, cfg);
+  plan.cargarDelPlan(q, PLAN_EJ.cuneta, cfg);
+  q.personal.push(modelo.persona({ nombre: 'Marta A Mano' }));
+  const s = plan.sobrantesAlQuitar(q, 0, plan0, cfg);
+  igual(s, { personas: ['Pepe Subcontrata'], maquinas: ['Bateadora 08-475 (99713011401-7)', 'Chupona'], sinDatos: false },
+    'Luis sigue (también va en la cuneta), Ana es el capataz, Marta se puso a mano');
+  plan.quitarSobrantes(q, s);
+  igual([q.personal.map((x) => x.nombre), q.maquinas, q.usaMaquinaria], [['Ana Prueba', 'Luis Ejemplo', 'Marta A Mano'], [], null], 'quitados; maquinaria se vuelve a preguntar');
+  igual(plan.sobrantesAlQuitar(q, 1, null, cfg), { personas: [], maquinas: [], sinDatos: true }, 'sin el plan en el móvil: no se sabe');
+  igual(plan.sobrantesAlQuitar({ ...q, trabajos: [modelo.trabajoNuevo(null)] }, 0, plan0, cfg), { personas: [], maquinas: [], sinDatos: false }, 'a mano: nada');
 });
 
 prueba('planificador: el id del plan sale en el PDF y en el correo; un trabajo a mano, igual que siempre', async () => {
@@ -1886,11 +1914,19 @@ prueba('servidor: planificado (v29): oculto por ajustes, sin bloqueo al llamar a
   igual(plan({ fechas: ['2026-11-23', '2026-11-24'] }).trabajos, TRABAJOS_PLAN, 'de la caché');
   igual(E.portal.length, 1, 'sin otra llamada');
 
-  // Persona: la del parte si está en la lista de trabajadores; si no, la de la cuenta.
-  plan({ persona: 'Benito Prueba' });
-  igual(JSON.parse(E.portal.at(-1).o.payload).persona, 'Benito Prueba', 'capataz del parte');
+  // Persona: otro capataz («Cambiar de capataz») solo si tiene cuenta ACTIVA; si no, la de la cuenta.
+  const pidio = () => JSON.parse(E.portal.at(-1).o.payload).persona;
+  plan({ persona: 'Benito Prueba', fechas: ['2026-11-26'] });
+  igual(pidio(), 'Ana Prueba', 'trabajador sin cuenta en la app: no se puede pedir su plan');
+  E.hojas.Usuarios.appendRow(['benito@ejemplo.test', 'Benito Prueba', 'activo', 's', 'h', '0', '0', '2026-01-01', '']);
+  plan({ persona: 'benito  PRUEBA', fechas: ['2026-11-27'] });
+  igual(pidio(), 'Benito Prueba', 'capataz con cuenta activa, sin mirar mayúsculas ni espacios: su nombre de la lista');
+  plan({ persona: 'Rechazado Prueba', fechas: ['2026-11-28'] });
+  igual(pidio(), 'Ana Prueba', 'cuenta no activa: el de la cuenta');
   plan({ persona: 'Inventado Nadie', fechas: ['2026-11-25'] });
-  igual(JSON.parse(E.portal.at(-1).o.payload).persona, 'Ana Prueba', 'nombre que no está: el de la cuenta');
+  igual(pidio(), 'Ana Prueba', 'nombre que no está: el de la cuenta');
+  plan({ persona: ' ana prueba', fechas: ['2026-11-29'] });
+  igual(pidio(), 'Ana Prueba', 'el suyo escrito de otra forma');
 
   // Fechas mal: error (eso es un fallo de la app, no del portal).
   for (const f of [[], ['23/11/2026'], 'x', Array(8).fill(0).map((_, i) => '2026-11-0' + (i + 1))]) {
@@ -2953,7 +2989,7 @@ async function pantalla(preparar, ...esperados) {
     vista: 'inicio', config: ej.config, perfil: perfilEjemplo(), reg: {}, otros: [], lista: [], parte: null, trabajoIdx: null,
     busqueda: '', otroAbierto: false, errores: [], menu: false, eligeMaquina: false, fotoVista: null, procesando: '',
     envio: null, preguntaOtro: false, preguntaExtras: false, repetir: null, avisoCopia: '', nCompartidas: 0, compartidas: null,
-    origenFoto: null, verCasos: false, buscaSios: '', plan: null, planUsados: new Set(), hojaPlan: false, avisoPlan: [],
+    origenFoto: null, verCasos: false, buscaSios: '', plan: null, planUsados: new Set(), planUsadosDe: '', hojaPlan: false, avisoPlan: [],
   });
   preparar(estado);
   render();
@@ -3503,6 +3539,7 @@ prueba('recorrido: «+ Añadir trabajo» ofrece lo planificado que queda, de uno
     personal: [modelo.persona({ nombre: 'Ana Prueba', categoria: 'Capataz' })], usaMaquinaria: null, maquinas: [] };
   const texto = () => m.app.textContent;
   const opciones = () => [...m.app.querySelectorAll('input[name="plan-elegido"]')];
+  const otrosAntes = await db.kvGet('otros');
   try {
     await abrirParteEnApp(p);
     m.estado.config = { ...ej.config, motivos: { infra: [], super: ['Bateo'] } };
@@ -3576,10 +3613,18 @@ prueba('recorrido: «+ Añadir trabajo» ofrece lo planificado que queda, de uno
     await esperar(() => m.estado.vista === 'parte', 'quitado');
     igual(m.estado.parte.trabajos.map((t) => t.plan.join()), ['', '132', ''], 'quitado el 173');
     cierto(texto().includes('Tienes 1 trabajo planificado por añadir.'), 'vuelve a quedar pendiente');
+    igual(m.estado.parte.personal.map((x) => x.nombre), ['Ana Prueba', 'Luis Ejemplo', 'Pepe Subcontrata'], 'Luis sigue: lo necesita el 132');
+    cierto(m.estado.otros.some((x) => x.nombre === 'Pepe Subcontrata'), 'la persona de fuera queda en «otros»');
+    // La hoja abierta sin nada que ofrecer (el plan cambió) se cierra sola y no deja la pantalla bloqueada.
+    m.estado.plan = { persona: 'Ana Prueba', dias: {} };
+    m.estado.hojaPlan = true;
+    m.render();
+    cierto(!m.estado.hojaPlan && !m.app.ownerDocument.body.classList.contains('sin-scroll'), 'sin hoja ni bloqueo');
     if (errores.length) throw new Error(`errores en la app: ${errores.splice(0).join(' | ')}`);
   } finally {
     await new Promise((r) => setTimeout(r, 700));   // que pase el guardado diferido del parte
-    Object.assign(m.estado, { plan: null, vista: 'inicio', parte: null, hojaPlan: false, avisoPlan: [] });
+    Object.assign(m.estado, { plan: null, vista: 'inicio', parte: null, hojaPlan: false, avisoPlan: [], otros: otrosAntes || [] });
+    await db.kvSet('otros', otrosAntes || []);
     await db.borrarParte(p.id);
   }
 });

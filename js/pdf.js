@@ -3,6 +3,7 @@
 import { fmtFecha, fmtFechaHora, fmtNum, FORMATO1 } from './util.js';
 import { puestosDe, listaAparatos, mismoNombre } from './validaciones.js';
 import { calculosHerbicida, medioCaso, m2Caso, llevaAnexoFotos, NOMBRE_MEDIO } from './modelo.js';
+import { idsPlan } from './plan.js';
 
 const PT = 0.3528;              // 1 punto tipográfico en mm
 const M = 8;                    // margen
@@ -108,7 +109,7 @@ export function textoReferencia(t) {
 
 /** Ids del planificador del portal del trabajo: «Plan 172» o «Plan 172, 173»; '' si se añadió a mano. */
 export function textoPlan(t) {
-  return t && Array.isArray(t.plan) && t.plan.length ? `Plan ${t.plan.join(', ')}` : '';
+  return idsPlan(t) ? `Plan ${idsPlan(t)}` : '';
 }
 
 /** Foto de galería cuyo archivo no traía la fecha original: se usó la fecha del archivo. */

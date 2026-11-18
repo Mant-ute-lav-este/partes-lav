@@ -54,6 +54,7 @@ export const estado = {
   buscaSios: '',         // lo escrito en el buscador de esa lista
   plan: null,            // plan del portal guardado en el móvil (kv «planDia», js/plan.js)
   planUsados: new Set(), // ids del plan ya puestos en otros partes del mismo día (se calcula al abrir el parte)
+  planUsadosDe: '',      // parte, fecha y plan para los que se calculó planUsados
   hojaPlan: false,       // hoja «Añadir trabajo» con lo planificado que queda
   avisoPlan: [],         // avisos al rellenar un trabajo desde el plan (salen arriba de su ficha)
 };
@@ -148,12 +149,19 @@ export async function ir(vista) {
     estado.lista = await db.listarPartes();
     try { estado.nCompartidas = (await leerCompartidas()).length; } catch { estado.nCompartidas = 0; }
   }
-  // Plan del portal: qué ids ya están en otros partes del mismo día (solo si hay plan para ese día).
+  // Plan del portal: qué ids ya están en otros partes del mismo día (solo si hay plan para ese día). Los
+  // otros partes no cambian mientras se está dentro de este: se calcula al entrar en él (o si cambia la fecha).
   if ((vista === 'parte' || vista === 'trabajo') && estado.parte) {
     const p = estado.parte;
-    const dia = estado.plan && estado.plan.dias && estado.plan.dias[p.fecha];
-    estado.planUsados = Array.isArray(dia) && dia.length && (p.tipo === 'INFRA' || p.tipo === 'SUPER')
-      ? idsUsadosEnOtros(await db.listarPartes(), p) : new Set();
+    const clave = `${p.id}|${p.fecha}|${estado.plan ? estado.plan.descargado : ''}`;
+    if (estado.planUsadosDe !== clave) {
+      const dia = estado.plan && estado.plan.dias && estado.plan.dias[p.fecha];
+      estado.planUsados = Array.isArray(dia) && dia.length && (p.tipo === 'INFRA' || p.tipo === 'SUPER')
+        ? idsUsadosEnOtros(await db.listarPartes(), p) : new Set();
+      estado.planUsadosDe = clave;
+    }
+  } else {
+    estado.planUsadosDe = '';
   }
   if (vista !== 'trabajo') estado.avisoPlan = [];
   estado.hojaPlan = false;

@@ -7,7 +7,7 @@ import * as db from './db.js';
 import { api } from './servidor.js';
 import { fechaLocal, isoLocal, normaliza } from './util.js';
 import { LINEAS, persona, trabajoNuevo } from './modelo.js';
-import { pkValido, unirVias } from './validaciones.js';
+import { pkValido, unirVias, mismoNombre } from './validaciones.js';
 
 export const CLAVE_PLAN = 'planDia';
 export const TIEMPO_PLAN = 15000;   // el servidor no puede cortar la llamada al portal: corta la app
@@ -76,8 +76,11 @@ async function borrarPlan() {
 /** ¿El trabajo viene del plan del portal? */
 export const esPlanificado = (t) => Boolean(t && Array.isArray(t.plan) && t.plan.length);
 
+/** Ids del plan del trabajo como texto («172, 173»); '' si se añadió a mano. Lo usan la ficha, el PDF y el correo. */
+export const idsPlan = (t) => (esPlanificado(t) ? t.plan.join(', ') : '');
+
 /** «Planificado · 172» (o «· 172, 173»): la marca que sale en la ficha y en la lista de trabajos. */
-export const marcaPlan = (t) => `Planificado · ${t.plan.join(', ')}`;
+export const marcaPlan = (t) => `Planificado · ${idsPlan(t)}`;
 
 // ---------- Qué queda por añadir ----------
 
@@ -110,7 +113,7 @@ export function idsUsadosEnOtros(partes, parte) {
  */
 export function pendientesDelPlan(plan, parte, usados = new Set()) {
   if (!plan || !plan.dias || !parte || parte.estado !== 'borrador' || parte.sinTrabajos) return [];
-  if (!PLAN_DE_TIPO[parte.tipo] || normaliza(plan.persona) !== normaliza(parte.capataz)) return [];
+  if (!PLAN_DE_TIPO[parte.tipo] || !mismoNombre(plan.persona, parte.capataz)) return [];
   const ya = idsDelParte(parte);
   const lista = (Array.isArray(plan.dias[parte.fecha]) ? plan.dias[parte.fecha] : [])
     .filter((t) => t && t.id != null && !ya.has(String(t.id)) && !usados.has(String(t.id)));
@@ -184,21 +187,36 @@ function trabajoDelPlan(t, parte, cfg, previo, avisos) {
   return x;
 }
 
+/** Personas y máquinas (ya pasadas a las nuestras) que trae un trabajo del plan. */
+function equiposDelPlan(t, listas) {
+  return {
+    personas: (Array.isArray(t.personal) ? t.personal : []).map((x) => personaDelPlan(x, listas.trabajadores)).filter(Boolean),
+    maquinas: (Array.isArray(t.maquinas) ? t.maquinas : []).map((m) => maquinaDelPlan(m, listas.maquinas)).filter(Boolean),
+  };
+}
+
+/** Listas con las que se busca: las que pasa la pantalla (catálogo con los «otros», máquinas de equiposCfg) o las de la lista. */
+const listasDe = (cfg, listas = {}) => ({
+  trabajadores: listas.trabajadores || cfg.trabajadores || [],
+  maquinas: listas.maquinas || cfg.maquinas || [],
+});
+
 /**
  * Añade al parte el trabajo `t` del plan: el trabajo relleno al final, y su personal y sus máquinas
- * sumados a los del parte sin repetir (los trabajos de un mismo grupo los comparten). Cambia el parte y
- * devuelve los avisos para el capataz (lo que tiene que revisar).
+ * sumados a los del parte sin repetir (los trabajos de un mismo grupo los comparten). Si el capataz ya
+ * contestó «No» a «¿Se ha usado maquinaria?», no se le cambia: se avisa. Cambia el parte y devuelve los
+ * avisos para el capataz (lo que tiene que revisar). `listas`: { trabajadores, maquinas } para buscar.
  */
-export function cargarDelPlan(parte, t, config) {
+export function cargarDelPlan(parte, t, config, listas) {
   const cfg = config || {};
   const avisos = [];
   const previo = parte.trabajos[parte.trabajos.length - 1] || null;
   parte.trabajos.push(trabajoDelPlan(t, parte, cfg, previo, avisos));
+  const { personas, maquinas } = equiposDelPlan(t, listasDe(cfg, listas));
   const ya = new Set(parte.personal.map((y) => normaliza(y.nombre)));
   let fuera = 0;
-  for (const x of Array.isArray(t.personal) ? t.personal : []) {
-    const y = personaDelPlan(x, cfg.trabajadores);
-    if (!y || ya.has(normaliza(y.nombre))) continue;
+  for (const y of personas) {
+    if (ya.has(normaliza(y.nombre))) continue;
     parte.personal.push(y);
     ya.add(normaliza(y.nombre));
     if (y.otro) fuera++;
@@ -206,15 +224,65 @@ export function cargarDelPlan(parte, t, config) {
   if (fuera) avisos.push(fuera === 1 ? '1 persona no está en la lista: va como «añadida».' : `${fuera} personas no están en la lista: van como «añadidas».`);
   if (!Array.isArray(parte.maquinas)) parte.maquinas = [];
   const yaM = new Set(parte.maquinas.map((y) => normaliza(y.descripcion)));
-  let escritas = 0;
-  for (const m of Array.isArray(t.maquinas) ? t.maquinas : []) {
-    const y = maquinaDelPlan(m, cfg.maquinas);
-    if (!y || yaM.has(normaliza(y.descripcion))) continue;
-    parte.maquinas.push(y);
+  const nuevas = maquinas.filter((y) => !yaM.has(normaliza(y.descripcion)) && yaM.add(normaliza(y.descripcion)));
+  if (nuevas.length && parte.usaMaquinaria === false) {
+    avisos.push(`El plan lleva maquinaria (${nuevas.map((y) => y.descripcion).join(', ')}) y en el parte pone que no se ha usado: revísalo.`);
+  } else if (nuevas.length) {
+    parte.maquinas.push(...nuevas);
     parte.usaMaquinaria = true;
-    yaM.add(normaliza(y.descripcion));
-    if (y.otro) escritas++;
+    const escritas = nuevas.filter((y) => y.otro).length;
+    if (escritas) avisos.push(escritas === 1 ? '1 máquina no está en la lista: va escrita a mano.' : `${escritas} máquinas no están en la lista: van escritas a mano.`);
   }
-  if (escritas) avisos.push(escritas === 1 ? '1 máquina no está en la lista: va escrita a mano.' : `${escritas} máquinas no están en la lista: van escritas a mano.`);
   return avisos;
+}
+
+/** El trabajo del plan (en cualquier día guardado) con alguno de esos ids. */
+function buscarEnPlan(plan, ids) {
+  const quiero = new Set((ids || []).map(String));
+  for (const lista of Object.values((plan && plan.dias) || {})) {
+    for (const t of Array.isArray(lista) ? lista : []) if (t && quiero.has(String(t.id))) return t;
+  }
+  return null;
+}
+
+/**
+ * Al quitar el trabajo `idx` (añadido del plan por error): las personas y máquinas que trajo y que no
+ * necesita ningún otro trabajo del plan que siga en el parte (el capataz nunca). Si el plan ya no está en
+ * el móvil, no se sabe: `sinDatos`. No cambia nada.
+ */
+export function sobrantesAlQuitar(parte, idx, plan, config, listas) {
+  const t = parte.trabajos[idx];
+  const deEste = esPlanificado(t) && buscarEnPlan(plan, t.plan);
+  if (!deEste) return { personas: [], maquinas: [], sinDatos: esPlanificado(t) };
+  const ls = listasDe(config || {}, listas);
+  const traidos = equiposDelPlan(deEste, ls);
+  const siguen = { personas: new Set([normaliza(parte.capataz)]), maquinas: new Set() };
+  parte.trabajos.forEach((x, i) => {
+    const otro = i !== idx && esPlanificado(x) && buscarEnPlan(plan, x.plan);
+    if (!otro) return;
+    const e = equiposDelPlan(otro, ls);
+    e.personas.forEach((y) => siguen.personas.add(normaliza(y.nombre)));
+    e.maquinas.forEach((y) => siguen.maquinas.add(normaliza(y.descripcion)));
+  });
+  const enParte = (lista, prop) => new Set((lista || []).map((y) => normaliza(y[prop])));
+  const personasParte = enParte(parte.personal, 'nombre');
+  const maquinasParte = enParte(parte.maquinas, 'descripcion');
+  return {
+    personas: [...new Set(traidos.personas.map((y) => y.nombre))]
+      .filter((n) => personasParte.has(normaliza(n)) && !siguen.personas.has(normaliza(n))),
+    maquinas: [...new Set(traidos.maquinas.map((y) => y.descripcion))]
+      .filter((d) => maquinasParte.has(normaliza(d)) && !siguen.maquinas.has(normaliza(d))),
+    sinDatos: false,
+  };
+}
+
+/** Quita del parte las personas y máquinas de `sobrantesAlQuitar`. Sin máquinas, «¿Se ha usado maquinaria?» se vuelve a preguntar. */
+export function quitarSobrantes(parte, s) {
+  const p = new Set(s.personas.map(normaliza));
+  const m = new Set(s.maquinas.map(normaliza));
+  parte.personal = parte.personal.filter((y) => !p.has(normaliza(y.nombre)));
+  if (Array.isArray(parte.maquinas) && m.size) {
+    parte.maquinas = parte.maquinas.filter((y) => !m.has(normaliza(y.descripcion)));
+    if (!parte.maquinas.length) parte.usaMaquinaria = null;
+  }
 }

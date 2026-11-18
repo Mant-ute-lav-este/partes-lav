@@ -4,12 +4,14 @@
 import * as db from './db.js';
 import { procesarFoto } from './fotos.js';
 import { registrarFallo } from './fallos.js';
-import { pendientesDelPlan, cargarDelPlan, detallePlan, esPlanificado, marcaPlan } from './plan.js';
-import { esc, uuid, isoLocal, toast, fmtFecha, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
+import {
+  pendientesDelPlan, cargarDelPlan, detallePlan, esPlanificado, marcaPlan, sobrantesAlQuitar, quitarSobrantes,
+} from './plan.js';
+import { esc, uuid, isoLocal, toast, fmtFecha, normaliza, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
 import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo } from './modelo.js';
 import { vCasoHer } from './vista-herbicida.js';
-import { app, estado, urls, ir, render, guardarYa, guardarPronto, motivosCfg } from './estado.js';
+import { app, estado, urls, ir, render, guardarYa, guardarPronto, motivosCfg, catalogo, equiposCfg } from './estado.js';
 import { cabeceraParte, campo, campoHora, campoPk, radio, casillasVias } from './campos.js';
 import { vOrigenFoto } from './vista-origen-foto.js';
 
@@ -56,16 +58,27 @@ export function anadirDelPlan(id) {
   const t = pendientesDelPlan(estado.plan, p, estado.planUsados).find((x) => String(x.id) === String(id));
   estado.hojaPlan = false;
   if (!t) { render(); return; }
-  const avisos = cargarDelPlan(p, t, estado.config);
+  const avisos = cargarDelPlan(p, t, estado.config, listasPlan());
   estado.trabajoIdx = p.trabajos.length - 1;
   estado.avisoPlan = ['Rellenado desde el plan. Revisa y retoca lo que haga falta.', ...avisos];
+  // Las personas de fuera de la lista quedan en «otros», como si se hubieran añadido a mano.
+  const nuevos = p.personal.filter((x) => x.otro && !estado.otros.some((y) => normaliza(y.nombre) === normaliza(x.nombre)));
+  if (nuevos.length) {
+    estado.otros = [...nuevos, ...estado.otros].slice(0, 60);
+    db.kvSet('otros', estado.otros).catch(() => {});
+  }
   ir('trabajo');
 }
+
+/** Con qué se busca al rellenar desde el plan: el catálogo (lista + «otros») y las máquinas de la lista. */
+const listasPlan = () => ({ trabajadores: catalogo(), maquinas: equiposCfg('maquinas') });
 
 export function vHojaPlan() {
   const p = estado.parte;
   const pend = pendientesDelPlan(estado.plan, p, estado.planUsados);
-  if (!pend.length) return '';
+  // Si ya no queda nada (el plan se actualizó con la hoja abierta), se cierra: si no, la pantalla
+  // quedaría sin poder desplazarse y sin hoja que cerrar (render mira hojaPlan después de pintar).
+  if (!pend.length) { estado.hojaPlan = false; return ''; }
   return `
   <div class="capa" data-action="cerrar-hoja-plan"><div class="hoja" data-stop>
     <h2>${p.trabajos.length ? 'Añadir otro trabajo' : 'Añadir trabajo'}</h2>
@@ -512,12 +525,18 @@ export async function borrarTrabajo() {
   const p = estado.parte;
   const t = trabajoActual();
   const que = p.tipo === 'HERBICIDA' ? `el caso ${estado.trabajoIdx + 1} (SIOS ${t.referencia.codigo || '¿?'})` : `el trabajo ${estado.trabajoIdx + 1}`;
-  // Un trabajo del plan no se quita si no se hizo («No se hizo»): solo si se añadió por error.
+  // Un trabajo del plan no se quita si no se hizo («No se hizo»): solo si se añadió por error. Se quitan
+  // también las personas y máquinas que trajo y que no necesita otro trabajo del plan del parte.
+  const sobra = esPlanificado(t) ? sobrantesAlQuitar(p, estado.trabajoIdx, estado.plan, estado.config, listasPlan()) : null;
+  const tambien = sobra && [...sobra.personas, ...sobra.maquinas].length
+    ? ` También se quitarán del parte: ${[...sobra.personas, ...sobra.maquinas].join(', ')}.`
+    : sobra && sobra.sinDatos ? ' Revisa después el personal y la maquinaria del parte.' : '';
   const pregunta = esPlanificado(t)
-    ? `¿Quitar ${que} del parte y sus fotos? Úsalo solo si lo has añadido por error: volverá a la lista de planificados. Si no se hizo, cancela y pulsa «No se hizo».`
+    ? `¿Quitar ${que} del parte y sus fotos? Úsalo solo si lo has añadido por error: volverá a la lista de planificados.${tambien} Si no se hizo, cancela y pulsa «No se hizo».`
     : `¿Eliminar ${que} y sus fotos?`;
   if (!confirm(pregunta)) return;
   for (const f of t.fotos) await db.borrarFoto(f.id);
+  if (sobra) quitarSobrantes(p, sobra);
   p.trabajos.splice(estado.trabajoIdx, 1);
   estado.trabajoIdx = null;
   ir('parte');

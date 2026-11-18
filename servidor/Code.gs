@@ -796,10 +796,10 @@ const SEGUNDOS_AVISO_PLAN = 3600;   // un fallo del portal se apunta en Errores 
 /**
  * Trabajos planificados en el portal para el capataz y las fechas que pide el móvil
  * ({ fechas: ['aaaa-mm-dd', …], persona? }). Va en dos tramos, como enviar_:
- *  1. Con bloqueo (corto): sesión, ajustes y lista de trabajadores.
+ *  1. Con bloqueo (corto): sesión, ajustes y, si se pide otro capataz, la hoja Usuarios.
  *  2. Sin bloqueo: la llamada al portal. UrlFetchApp no deja poner tiempo máximo; quien corta es la app.
- * `persona` = el capataz del parte (hay «Cambiar de capataz») si está en la lista de trabajadores;
- * si no, el nombre de la cuenta. El portal la busca por ese nombre (el de nuestra lista).
+ * `persona`: ver personaPlan_ (la cuenta, u otro capataz con cuenta activa). El portal la busca por ese
+ * nombre (el de nuestra lista).
  * Si el portal falla, no está configurado o no conoce a la persona: { trabajos: [], sinPlan: true,
  * motivo } y nunca error, para que el capataz haga el parte a mano como siempre. Solo da error lo que
  * es fallo de la app o de la cuenta (sesión, cuenta no activa, fechas mal).
@@ -812,10 +812,7 @@ function planificado_(d) {
   try {
     u = usuarioDeSesion_(d.token, true);
     ver = planificador_(ajustes_(), u.Email);
-    if (ver.visible) {
-      const pedida = String(d.persona || '').trim();
-      persona = pedida && tabla_('Trabajadores').filas.some((t) => String(t.Nombre) === pedida) ? pedida : String(u.Nombre);
-    }
+    if (ver.visible) persona = personaPlan_(u, d.persona);
   } finally {
     lock.releaseLock();
   }
@@ -839,6 +836,19 @@ function planificado_(d) {
   // Solo se guarda lo que ha ido bien: tras un fallo, la siguiente sincronización vuelve a probar.
   try { cache.put(clave, JSON.stringify(r), SEGUNDOS_CACHE_PLAN); } catch (x) { /* más de 100 KB: no se guarda */ }
   return Object.assign(base, r);
+}
+
+/**
+ * A quién se le pide el plan: a la cuenta que llama; o, si el móvil manda otro capataz («Cambiar de
+ * capataz»), a ese, pero solo si tiene cuenta ACTIVA en la app (un capataz que la oficina aprobó): así no
+ * se puede pedir el plan de cualquier trabajador. Se compara sin tildes, mayúsculas ni espacios de más y
+ * se devuelve el nombre tal como está en la lista (el que conoce el portal).
+ */
+function personaPlan_(u, pedida) {
+  const clave = palabras_(pedida).join(' ');
+  if (!clave || clave === palabras_(u.Nombre).join(' ')) return String(u.Nombre);
+  const otro = tabla_('Usuarios').filas.find((x) => x.Estado === 'activo' && palabras_(x.Nombre).join(' ') === clave);
+  return otro ? String(otro.Nombre) : String(u.Nombre);
 }
 
 /** Fechas que pide el móvil: 1 a MAX_FECHAS_PLAN, «aaaa-mm-dd», sin repetir. Si no, error. */
