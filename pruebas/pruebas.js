@@ -588,16 +588,16 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
 
     // Sin precarga para esta cuenta: no pregunta al servidor y borra lo que hubiera.
     await db.kvSet(plan.CLAVE_PLAN, { persona: 'Ana Prueba', dias: { '2026-11-23': [T('1', '2026-11-23')] } });
-    igual(await plan.descargarPlan({ planificador: { visible: false } }, perfil, { ahora, llamar }), null);
-    igual(await plan.descargarPlan({}, perfil, { ahora, llamar }), null, 'servidor viejo: sin «planificador»');
+    igual(await plan.descargarPlan({ planificador: { visible: false } }, perfil, { ahora, pedir: llamar }), null);
+    igual(await plan.descargarPlan({}, perfil, { ahora, pedir: llamar }), null, 'servidor viejo: sin «planificador»');
     igual([llamadas.length, await db.kvGet(plan.CLAVE_PLAN)], [0, null], 'sin llamada y borrado');
-    igual(await plan.descargarPlan(visible, { capataz: 'Ana Prueba' }, { ahora, llamar }), null, 'sin sesión');
+    igual(await plan.descargarPlan(visible, { capataz: 'Ana Prueba' }, { ahora, pedir: llamar }), null, 'sin sesión');
     igual(llamadas.length, 0);
 
     // Con precarga: una llamada, 15 s, un solo intento; cada trabajo a su día.
     resp = { ok: true, visible: true, persona: 'Ana Prueba', fechas: plan.fechasPlan(ahora),
       trabajos: [T('172', '2026-11-23'), T('173', '2026-11-23'), T('180', '2026-11-24'), T('999', '2026-12-25'), T('998')] };
-    let g = await plan.descargarPlan(visible, perfil, { ahora, llamar });
+    let g = await plan.descargarPlan(visible, perfil, { ahora, pedir: llamar });
     igual(llamadas, [{ accion: 'planificado', datos: { token: 't', fechas: ['2026-11-22', '2026-11-23', '2026-11-24'], persona: 'Ana Prueba' },
       op: { timeout: 15000, intentos: 1 } }], 'la llamada');
     igual(g.persona, 'Ana Prueba');
@@ -609,7 +609,7 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
     // El portal falla, no conoce a la persona o no hay red: se queda lo que había, sin error.
     for (const r of [{ ok: true, visible: true, sinPlan: true, motivo: 'portal', trabajos: [] }, Object.assign(new Error('Sin conexión'), { red: true }), new Error('Fechas del plan no válidas.')]) {
       resp = r;
-      igual(await plan.descargarPlan(visible, perfil, { ahora, llamar }), null);
+      igual(await plan.descargarPlan(visible, perfil, { ahora, pedir: llamar }), null);
       igual(await db.kvGet(plan.CLAVE_PLAN), g, 'se conserva');
     }
 
@@ -617,7 +617,7 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
     // anteayer se tira.
     const manana = new Date(2026, 10, 24, 6, 30);
     resp = { ok: true, visible: true, persona: 'Ana Prueba', fechas: plan.fechasPlan(manana), trabajos: [T('172', '2026-11-23'), T('190', '2026-11-25')] };
-    g = await plan.descargarPlan(visible, perfil, { ahora: manana, llamar });
+    g = await plan.descargarPlan(visible, perfil, { ahora: manana, pedir: llamar });
     igual(Object.fromEntries(Object.entries(g.dias).map(([f, l]) => [f, l.map((t) => t.id)])),
       { '2026-11-23': ['172'], '2026-11-24': [], '2026-11-25': ['190'] }, 'día siguiente');
     // Lo guardado de otra persona no se mezcla.
@@ -627,7 +627,7 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
       ['2026-11-26', '2026-11-25'], 'la misma persona conserva los días no pedidos');
     // La cuenta deja de verlo (el servidor contesta visible: false): se borra.
     resp = { ok: true, visible: false, trabajos: [] };
-    igual(await plan.descargarPlan(visible, perfil, { ahora, llamar }), null);
+    igual(await plan.descargarPlan(visible, perfil, { ahora, pedir: llamar }), null);
     igual(await db.kvGet(plan.CLAVE_PLAN), null, 'borrado');
   } finally {
     await db.kvSet(plan.CLAVE_PLAN, guardado === undefined ? null : guardado);

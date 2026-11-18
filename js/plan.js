@@ -45,14 +45,14 @@ export function unirPlan(previo, r, ahora = new Date()) {
  * guardado nada nuevo. Si la cuenta no ve la precarga (config.planificador.visible), se borra lo guardado.
  * Si el portal no da plan (sinPlan) o no hay red, se queda lo que hubiera.
  */
-export async function descargarPlan(config, perfil, { ahora = new Date(), llamar = api } = {}) {
+export async function descargarPlan(config, perfil, { ahora = new Date(), pedir = api } = {}) {
   try {
     if (!perfil || !perfil.token) return null;
     if (!(config && config.planificador && config.planificador.visible)) {
       await borrarPlan();
       return null;
     }
-    const r = await llamar('planificado', { token: perfil.token, fechas: fechasPlan(ahora), persona: perfil.capataz || '' },
+    const r = await pedir('planificado', { token: perfil.token, fechas: fechasPlan(ahora), persona: perfil.capataz || '' },
       { timeout: TIEMPO_PLAN, intentos: 1 });
     if (!r.visible) {
       await borrarPlan();
