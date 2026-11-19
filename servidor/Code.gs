@@ -1319,7 +1319,10 @@ function enviarAlPortal_(d, u, recibido) {
     datos.servidor = { email: String(u.Email), nombre: String(u.Nombre), recibido: recibido, envioId: String(d.envioId) };
     const texto = JSON.stringify(datos);
     try {
-      mandarAlPortal_(texto);
+      const j = mandarAlPortal_(texto);
+      // Servidor de pruebas: el portal no guarda nada; se apunta lo que contesta (avisos y a qué trabajos
+      // del plan uniría cada trabajo, plan[].encontrados) para poder comprobarlo.
+      if (portalPrueba_()) apuntarError_('portal-prueba', ref + ': ' + JSON.stringify(j));
     } catch (err) {
       const motivo = String((err && err.message) || err);
       if (texto.length > MAX_CELDA) {
@@ -1342,13 +1345,24 @@ function portal_() {
   return url && clave ? { url: url, clave: clave } : null;
 }
 
-/** Manda al portal un cuerpo JSON ya en texto. Lanza error si el portal no contesta «ok». */
+/**
+ * ¿Es el servidor de pruebas? Propiedad del script PORTAL_PRUEBA = «sí» (solo en «Partes LAV - PRUEBAS»;
+ * el real no la tiene). Entonces cada parte va al portal con la cabecera x-prueba: 1 y el portal lo
+ * procesa, contesta y lo deshace todo: los partes de prueba no quedan en el portal real.
+ */
+function portalPrueba_() {
+  return siNo_(props_().getProperty('PORTAL_PRUEBA'));
+}
+
+/** Manda al portal un cuerpo JSON ya en texto y devuelve su respuesta. Lanza error si no contesta «ok». */
 function mandarAlPortal_(cuerpo) {
   const c = portal_();
+  const cabeceras = { 'x-clave': c.clave };
+  if (portalPrueba_()) cabeceras['x-prueba'] = '1';
   const r = UrlFetchApp.fetch(c.url, {
     method: 'post',
     contentType: 'application/json',
-    headers: { 'x-clave': c.clave },
+    headers: cabeceras,
     payload: cuerpo,
     muteHttpExceptions: true,
   });
@@ -1358,6 +1372,7 @@ function mandarAlPortal_(cuerpo) {
   if (r.getResponseCode() >= 300 || !j || !j.ok) {
     throw new Error('el portal contesta ' + r.getResponseCode() + ': ' + String((j && j.error) || texto).slice(0, 120));
   }
+  return j;
 }
 
 /**

@@ -2111,6 +2111,30 @@ prueba('servidor: manda al portal el Datos_ sin fotos, con quién lo envió, una
   cierto(!/base64/.test(o.payload), 'no deben ir fotos');
   E.post({ ...p, peticion: crypto.randomUUID() });
   igual(E.portal.length, 1, 'un reintento de la app no lo manda otra vez');
+  igual(o.headers['x-prueba'], undefined, 'el servidor real no marca nada');
+});
+
+prueba('servidor: con PORTAL_PRUEBA (servidor de pruebas) los partes van al portal marcados como prueba y se apunta qué une', async () => {
+  const E = await servidorListo();
+  E.props.PORTAL_URL = 'https://portal.simulado/partes';
+  E.props.PORTAL_CLAVE = 'clave-prueba';
+  E.props.PORTAL_PRUEBA = 'sí';
+  E.g.alPortal = () => ({ codigo: 200, texto: JSON.stringify({ ok: true, prueba: true, avisos: [], plan: [{ trabajo: 1, encontrados: ['172'] }] }) });
+  igual(E.post(E.parte({ archivos: adjuntosConFotos() })).ok, true);
+  igual(E.portal.at(-1).o.headers, { 'x-clave': 'clave-prueba', 'x-prueba': '1' }, 'cabecera x-prueba');
+  const apunte = E.hojas.Errores._d.filter((f) => f[4] === 'portal-prueba').map((f) => f[5]);
+  igual(apunte.length, 1, 'se apunta la respuesta del portal');
+  cierto(apunte[0].startsWith('INF-9001: ') && apunte[0].includes('"encontrados":["172"]'), apunte[0]);
+  // También en el reintento por lotes.
+  E.g.alPortal = () => ({ codigo: 500, texto: 'caído' });
+  E.post(E.parte({ ref: 'SUP-0008', archivos: adjuntosConFotos() }));
+  E.g.alPortal = null;
+  E.s.reintentarPortal();
+  igual(E.portal.at(-1).o.headers['x-prueba'], '1', 'el lote también va como prueba');
+  // Con «no» o vacío, como el real.
+  E.props.PORTAL_PRUEBA = 'no';
+  E.post(E.parte({ archivos: adjuntosConFotos() }));
+  igual(E.portal.at(-1).o.headers, { 'x-clave': 'clave-prueba' }, 'sin marca');
 });
 
 prueba('servidor: si el portal falla, el parte sale igual y se reintenta en lote con el resumen', async () => {
