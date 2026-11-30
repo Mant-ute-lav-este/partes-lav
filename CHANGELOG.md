@@ -2,7 +2,9 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
-## 0.31.0 · en preparación (rama `planificador`, sin publicar)
+## 0.31.0 · 2026-11-30 (precarga del planificador, oculta: nadie la ve hasta poner `planActiva` o `planProbadores`)
+- Para los capataces no cambia nada a la vista. Sí cambia para todos: los borradores pasan al esquema 4 y cada trabajo de INFRA y SUPER lleva `plan: []` en el Datos_ (el portal lo acepta; vacío = cruce de siempre).
+- Prueba de extremo a extremo con el servidor de pruebas y el portal real en modo prueba (30/11): el trabajo cargado del plan se une a su id en el portal. Arreglado lo que salió: tras el primer «Entrar» con correo y PIN no se bajaba el plan hasta volver a abrir la app.
 - **Precarga del planificador, datos** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 2). Cada trabajo de INFRA y SUPER lleva `plan` (lista de ids del planificador del portal; `[]` = hecho a mano). Va en el Datos_ (`docs/DATOS-PARTE.md`); la `version` del Datos_ sigue en 1 (es un campo nuevo).
 - Esquema de los partes del móvil a 4: `migrarParte` pone `plan: []` a los trabajos de INFRA y SUPER de los borradores que no lo tienen. HERBICIDA y MAQUINARIA no cambian. Cerrados y enviados, como siempre, no se tocan.
 - El trabajo nuevo en blanco sale de `trabajoNuevo` (`js/modelo.js`) en vez de estar escrito en `vista-trabajo.js`. «Copiar del trabajo anterior» no copia el plan.
@@ -15,7 +17,7 @@ La versión que ve el capataz está en Ajustes («Versión de la app»). Al publ
 - **Revisión de código (paso 6), arreglos:** quitar un trabajo del plan «por error» quita también las personas y máquinas que trajo y que no necesita otro trabajo del plan del parte (las dice en el aviso; sin el plan en el móvil, avisa de revisarlo); si el capataz ya contestó «No» a la maquinaria, cargar del plan no se lo cambia (avisa); se busca en el catálogo con los «otros» del capataz y en las máquinas de `equiposCfg`, y las personas de fuera quedan en «otros»; el capataz del plan se compara sin mayúsculas ni espacios de más (`mismoNombre`); la hoja se cierra sola si ya no hay nada que ofrecer (no deja la pantalla sin poder desplazarse); los ids usados en otros partes se calculan una vez al entrar en el parte, no en cada paso parte↔trabajo.
 - PDF: debajo de la referencia, «Plan 172, 173» (`textoPlan`, `js/pdf.js`). Correo: `[plan 172, 173]` detrás de la referencia. Los trabajos a mano y los partes antiguos salen igual que antes.
 
-## Servidor v29 · 2026-11-18 (preparado en la rama `planificador`, SIN DESPLEGAR)
+## Servidor v29 · 2026-11-18 (desplegado en el real el 2026-11-30, con `planActiva = no` y `planProbadores` vacío)
 - **Precarga del planificador del portal, lado del servidor** (`DISEÑO\PLAN-PLANIFICADOR.md`, paso 1). Para los capataces no cambia nada hasta que la app lo use y se active.
 - Acción nueva **`planificado`** (con sesión, cuenta activa): `{ fechas: ['aaaa-mm-dd', …] (1 a 7), persona? }` → `{ visible, persona, fechas, trabajos, personaPortal, versionPlan }`. Llama al portal con `{ accion: 'plan', fechas, persona }` (misma `PORTAL_URL`/`PORTAL_CLAVE` que los partes). `persona` = la cuenta; o el capataz que manda el móvil («Cambiar de capataz») **solo si tiene cuenta activa** en la app (revisión de código: antes valía cualquiera de Trabajadores), comparando sin tildes, mayúsculas ni espacios de más.
 - La llamada al portal va **sin el bloqueo** del servidor (como el correo de `enviar`): un portal lento no frena los partes de nadie. La misma persona y fechas se guardan 5 min en la caché.
