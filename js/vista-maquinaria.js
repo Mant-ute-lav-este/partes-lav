@@ -64,6 +64,17 @@ export function seccionTajo(t, i, total) {
     </div>`;
 }
 
+/** «Máquina averiada»: casilla en el apartado de la máquina; al marcarla pide fecha y motivo. */
+function bloqueAveria(p) {
+  const a = p.averia || {};
+  return `
+      <label class="check"><input type="checkbox" data-bind="averia.si" data-rerender ${a.si ? 'checked' : ''}>
+        <span>Máquina averiada</span></label>
+      ${a.si ? `
+      <label class="campo"><span>Fecha de la avería <span class="oblig">obligatorio</span></span><input type="date" data-bind="averia.fecha" value="${esc(a.fecha)}"></label>
+      <label class="campo"><span>Motivo de la avería <span class="oblig">obligatorio</span></span><textarea data-bind="averia.motivo" rows="3">${esc(a.motivo)}</textarea></label>` : ''}`;
+}
+
 /** Parte de vía: una sola máquina (se elige al crear el parte; aquí se puede cambiar por otra de vía). */
 export function seccionMaquinasVia(p) {
   const cfg = maquinasDeVia();
@@ -90,6 +101,7 @@ export function seccionMaquinasVia(p) {
     <section class="tarjeta">
       <h2>Máquina <span class="oblig">obligatorio</span></h2>
       ${filas}
+      ${bloqueAveria(p)}
     </section>`;
 }
 
@@ -238,6 +250,7 @@ export function vParteLD() {
         ${campo('UIC <small>(opcional)</small>', 'maquina.uic', m.uic, 'autocomplete="off"')}`
     : `<div class="valor-fijo">${esc(m.descripcion)}${m.uic ? ` · UIC ${esc(m.uic)}` : ''}</div>`}
       ${loco ? '' : campo('UIC de la plataforma', 'uicPlataforma', p.uicPlataforma, 'autocomplete="off"')}
+      ${bloqueAveria(p)}
     </section>
 
     <section class="tarjeta">

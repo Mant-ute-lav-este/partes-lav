@@ -524,7 +524,6 @@ prueba('modelo: repetir el parte anterior', () => {
 // ---------- precarga del planificador: campo «plan» (esquema 4) ----------
 
 prueba('planificador: campo «plan» en los trabajos de INFRA y SUPER (esquema 4, migrarParte y Datos_)', async () => {
-  igual(modelo.ESQUEMA, 4, 'esquema');
   // Trabajo nuevo de INFRA/SUPER: sin plan (lista vacía) y con la línea del anterior, como siempre.
   const t = modelo.trabajoNuevo({ linea: '044' });
   igual([t.plan, t.linea, t.noRealizado, t.fotos], [[], '044', false, []], 'trabajo nuevo');
@@ -535,7 +534,7 @@ prueba('planificador: campo «plan» en los trabajos de INFRA y SUPER (esquema 4
   for (const crear of [ej.parteInfra, ej.parteSuper]) {
     const p = { ...borrador(crear()), esquema: 3 };
     for (const x of p.trabajos) delete x.plan;
-    const esperado = structuredClone({ ...p, esquema: 4 });
+    const esperado = structuredClone({ ...p, esquema: modelo.ESQUEMA });
     for (const x of esperado.trabajos) x.plan = [];
     modelo.migrarParte(p);
     igual(JSON.stringify(p), JSON.stringify(esperado), p.tipo + ' del esquema 3');
@@ -549,10 +548,10 @@ prueba('planificador: campo «plan» en los trabajos de INFRA y SUPER (esquema 4
   // HERBICIDA (casos SIOS) y MAQUINARIA no llevan plan: solo cambia el número.
   const h = { ...borrador(ej.parteHerbicida()), esquema: 3 };
   modelo.migrarParte(h);
-  cierto(h.esquema === 4 && h.trabajos.every((x) => !('plan' in x)), 'HERBICIDA sin plan');
+  cierto(h.esquema === modelo.ESQUEMA && h.trabajos.every((x) => !('plan' in x)), 'HERBICIDA sin plan');
   const m = { ...borrador(ej.parteMaqVia()), esquema: 3 };
-  const mAntes = JSON.stringify({ ...m, esquema: 4 });
-  igual(JSON.stringify(modelo.migrarParte(m)), mAntes, 'MAQUINARIA solo gana el número');
+  const mAntes = JSON.stringify({ ...m, esquema: modelo.ESQUEMA, averia: modelo.nuevaAveria() });
+  igual(JSON.stringify(modelo.migrarParte(m)), mAntes, 'MAQUINARIA solo gana el número (y la casilla de avería del esquema 5)');
   // Un cerrado del esquema 3 no se toca (su Datos_ sale como cuando se cerró).
   const c = { ...ej.parteSuper(), esquema: 3 };
   for (const x of c.trabajos) delete x.plan;
@@ -1173,6 +1172,51 @@ prueba('jornada sin trabajos en maquinaria (avería): vía, locomotora y dresina
   const r = await prepararEnvio(viejo, ej.config, async () => jpeg(), 'prueba');
   igual(JSON.parse(await r.archivos[2].text()).fotos.length, 0, 'sin fotos de trabajos que ya no cuentan');
   igual(JSON.parse(await r.archivos[1].text()).trabajos, [], 'sin trabajos');
+});
+
+prueba('máquina averiada (vía, locomotora y dresina): fecha y motivo obligatorios; sale en el PDF, el correo y el Datos_', async () => {
+  const casos = [['vía', ej.parteMaqVia(), val.validarMaq], ['locomotora', ej.parteLoco(), val.validarLD], ['dresina', ej.parteLoco('dresina'), val.validarLD]];
+  const foto = await jpeg();
+  const leer = async () => foto;
+  const pideAveria = (validarX, p) => validarX(p).map((x) => x.msg).filter((m) => m.startsWith('Máquina averiada'));
+  const motivo = 'Rotura del latiguillo hidráulico';
+  for (const [nombre, base, validarX] of casos) {
+    const con = (averia, extra = {}) => ({ ...base, ...extra, averia });
+    // Sin marcar, no se pide nada.
+    igual(pideAveria(validarX, con(modelo.nuevaAveria())), [], `${nombre}: sin marcar`);
+    // Marcada, pide fecha y motivo (también en una jornada sin trabajos).
+    for (const extra of [{}, { sinTrabajos: true, motivoSinTrabajos: 'Avería de maquinaria o vehículos' }]) {
+      igual(pideAveria(validarX, con({ si: true, fecha: '', motivo: '  ' }, extra)),
+        ['Máquina averiada: pon la fecha de la avería.', 'Máquina averiada: escribe el motivo.'], `${nombre}: faltan los dos`);
+      igual(pideAveria(validarX, con({ si: true, fecha: '2026-11-29', motivo }, extra)), [], `${nombre}: completa`);
+    }
+    const p = con({ si: true, fecha: '2026-11-29', motivo });
+    const pdf = (await textosDelPdf(p)).texto;
+    cierto(pdf.includes('MÁQUINA AVERIADA') && pdf.includes('29/11/2026') && pdf.includes(motivo), `${nombre}: PDF`);
+    const r = await prepararEnvio(p, ej.config, leer, 'prueba');
+    cierto(r.asunto.startsWith('PARTE LAV · ') && r.asunto.endsWith('· AVERIADA'), `${nombre}: ${r.asunto}`);
+    cierto(r.cuerpo.includes(`MÁQUINA AVERIADA (29/11/2026): ${motivo}.`) && r.cuerpoGmail.includes('MÁQUINA AVERIADA'), `${nombre}: ${r.cuerpo}`);
+    igual(JSON.parse(await r.archivos[1].text()).averia, { si: true, fecha: '2026-11-29', motivo }, `${nombre}: Datos_`);
+    const s = await prepararEnvio(con({ si: true, fecha: '2026-11-29', motivo }, { sinTrabajos: true, motivoSinTrabajos: 'x' }), ej.config, leer, 'prueba');
+    cierto(s.asunto.endsWith('· SIN TRABAJOS · AVERIADA'), `${nombre}: ${s.asunto}`);
+    // Marcada y luego desmarcada: lo escrito no viaja ni se ve.
+    const q = con({ si: false, fecha: '2026-11-29', motivo });
+    const rq = await prepararEnvio(q, ej.config, leer, 'prueba');
+    cierto(!rq.asunto.includes('AVERIADA') && !rq.cuerpo.includes('AVERIADA'), `${nombre}: desmarcada`);
+    igual(JSON.parse(await rq.archivos[1].text()).averia, modelo.nuevaAveria(), `${nombre}: Datos_ limpio`);
+    cierto(!(await textosDelPdf(q)).texto.includes('AVERIADA'), `${nombre}: PDF sin franja`);
+    // Parte cerrado de antes de la casilla: se envía como siempre, sin el campo.
+    const viejo = structuredClone(base);
+    delete viejo.averia;
+    const rv = await prepararEnvio(viejo, ej.config, leer, 'prueba');
+    cierto(!('averia' in JSON.parse(await rv.archivos[1].text())), `${nombre}: parte antiguo`);
+    // Borrador antiguo: gana la casilla sin marcar y nada más.
+    const b = { ...borrador(structuredClone(viejo)), esquema: 4 };
+    const esperado = JSON.stringify({ ...b, esquema: 5, averia: modelo.nuevaAveria() });
+    igual(JSON.stringify(modelo.migrarParte(b)), esperado, `${nombre}: migración 4 → 5`);
+  }
+  const infra = { ...borrador(ej.parteInfra()), esquema: 4 };
+  cierto(!('averia' in modelo.migrarParte(infra)), 'INFRA no lleva avería');
 });
 
 prueba('envío: avisa si falta una foto', async () => {

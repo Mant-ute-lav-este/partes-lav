@@ -25,6 +25,9 @@ export const MAQUINAS_VIA_PROVISIONALES = [
   { descripcion: 'Dresina', uic: '99719231001-6', trabajo: '', parte: 'dresina' },
 ];
 
+/** Casilla «Máquina averiada» de los partes de MAQUINARIA: marca, fecha de la avería y motivo. */
+export const nuevaAveria = () => ({ si: false, fecha: '', motivo: '' });
+
 export const nuevaMaquinaVia = () => ({ descripcion: '', uic: '', trabajo: '', horas: '', otro: false });
 
 export function nuevoTajo() {
@@ -126,7 +129,7 @@ export function textoMedidas(p) {
 // que es la versión del formato del Datos_ (docs/DATOS-PARTE.md).
 
 /** Esquema de los partes de esta versión de la app. 1 = cualquier parte de antes de la 0.27.0. */
-export const ESQUEMA = 4;
+export const ESQUEMA = 5;
 
 /** Pone al día un borrador guardado por una versión anterior (lo cambia y lo devuelve). */
 export function migrarParte(p) {
@@ -141,6 +144,8 @@ export function migrarParte(p) {
   if ((p.tipo === 'INFRA' || p.tipo === 'SUPER') && Array.isArray(p.trabajos)) {
     for (const t of p.trabajos) if (t && typeof t === 'object' && !('plan' in t)) t.plan = [];
   }
+  // 4 → 5 (0.32.0): casilla «Máquina averiada» en los partes de MAQUINARIA, sin marcar.
+  if (p.tipo === 'MAQUINARIA' && !p.averia) p.averia = nuevaAveria();
   p.esquema = ESQUEMA;
   return p;
 }

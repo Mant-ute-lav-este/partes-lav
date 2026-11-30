@@ -417,11 +417,22 @@ export function faltasRealizado(r) {
   return e;
 }
 
+/** «Máquina averiada» marcada: pide la fecha y el motivo (también en una jornada sin trabajos). */
+function faltasAveria(p) {
+  const a = p.averia;
+  if (!a || !a.si) return [];
+  return [
+    !a.fecha && 'Máquina averiada: pon la fecha de la avería.',
+    !String(a.motivo || '').trim() && 'Máquina averiada: escribe el motivo.',
+  ].filter(Boolean);
+}
+
 export function validarMaq(p) {
   const e = [];
   const add = (msg) => e.push({ msg, trabajo: null });
   const vacio = (s) => !String(s == null ? '' : s).trim();
   if (!p.fecha) add('Falta la fecha de la jornada.');
+  faltasAveria(p).forEach(add);
   // Jornada sin trabajos (p. ej. avería): basta con la fecha, la máquina y el motivo.
   if (p.sinTrabajos) {
     if (!p.maquinasVia.some((m) => !vacio(m.descripcion))) add('Elige la máquina.');
@@ -460,6 +471,7 @@ export function validarLD(p) {
   const loco = subtipoDe(p) === 'locomotora';
   if (!p.fecha) add('Falta la fecha.');
   if (vacio(p.maquina.descripcion)) add(`Escribe qué ${loco ? 'locomotora' : 'dresina'} es.`);
+  faltasAveria(p).forEach(add);
   // Jornada sin trabajos (p. ej. avería): basta con la fecha, la máquina y el motivo.
   if (p.sinTrabajos) {
     if (faltaMotivoSinTrabajos(p)) add(faltaMotivoSinTrabajos(p));

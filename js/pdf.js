@@ -376,6 +376,17 @@ function avisoRectificativo(c, parte) {
   }], { minH: 7 });
 }
 
+/** Partes de maquinaria con «Máquina averiada»: franja en rojo debajo de la cabecera. */
+function avisoAveria(c, parte) {
+  const a = parte.averia;
+  if (!a || !a.si) return;
+  c.y += 1.5;
+  fila(c, [{
+    w: AN, b: true, s: 10, color: [170, 0, 0],
+    t: `MÁQUINA AVERIADA · Fecha de la avería: ${fmtFecha(a.fecha)}\nMotivo: ${String(a.motivo || '').trim()}`,
+  }], { minH: 11 });
+}
+
 /** Jornada en la que no se pudo trabajar: una sección con el motivo, en rojo, y las observaciones. */
 function seccionSinTrabajos(c, parte) {
   seccion(c, 'JORNADA SIN TRABAJOS');
@@ -514,6 +525,8 @@ function cuerpoLocoDresina(c, parte, cab) {
     }], { minH: 7 });
   }
 
+  avisoAveria(c, parte);
+
   // Jornada sin trabajos (p. ej. avería de la máquina): solo el motivo y quién estaba.
   if (parte.sinTrabajos) {
     seccionSinTrabajos(c, parte);
@@ -604,6 +617,8 @@ function cuerpoMaquinaria(c, parte, cab) {
         `${parte.rectificaA.cierre ? ` (cerrada el ${fmtFechaHora(parte.rectificaA.cierre)})` : ''}.`,
     }], { minH: 7 });
   }
+
+  avisoAveria(c, parte);
 
   const maquinas = (parte.maquinasVia || []).filter((m) => (m.descripcion || '').trim());
   seccion(c, 'MÁQUINAS');

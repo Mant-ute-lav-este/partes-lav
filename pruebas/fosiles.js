@@ -22,6 +22,7 @@
 //          entra en TIPOS cuando tenga PDF y envío (paso 3 del plan del herbicida).
 //   0.31.0 esquema 4: trabajo.plan (ids del planificador del portal; [] = trabajo a mano). Solo INFRA y
 //          SUPER. Todos los fósiles de arriba son anteriores: se les quita y migrarParte lo pone.
+//   0.32.0 esquema 5: averia { si, fecha, motivo } en los partes de MAQUINARIA («Máquina averiada»).
 // Antes de la 0.5.0 (2026-10-02, un solo día de pruebas) no hay partes guardados que importen.
 // Las fotos tienen la misma forma desde la primera versión.
 
@@ -76,6 +77,7 @@ export function fosil(p, v) {
   if (antes(v, '0.15.0')) quitar(f, 'evb');
   if (antes(v, '0.20.0')) quitar(f, 'sinTrabajos', 'motivoSinTrabajos');
   if (antes(v, '0.21.0')) quitar(f, 'drp');
+  if (antes(v, '0.32.0')) quitar(f, 'averia');
   if (f.trabajos) f.trabajos = f.trabajos.map((t) => trabajoFosil(t, v));
   // Un SUPER antiguo sin fotos de telefonema (la foto obligatoria llegó después): se dejan las que hay.
   return f;

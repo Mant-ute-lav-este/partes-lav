@@ -310,6 +310,8 @@ export async function onChange(e) {
   }
   if (!el.matches('[data-bind]')) return;
   aplicarBind(el);
+  // «Máquina averiada»: la fecha sale puesta con la del parte (se puede cambiar).
+  if (el.dataset.bind === 'averia.si' && el.checked && estado.parte.averia && !estado.parte.averia.fecha) estado.parte.averia.fecha = estado.parte.fecha;
   // Al contestar «Sí», aparece directamente la primera fila para elegir.
   for (const [lista, e] of Object.entries(EQUIPOS)) {
     if (el.dataset.bind === e.usa && estado.parte[e.usa] && !estado.parte[lista].length) {

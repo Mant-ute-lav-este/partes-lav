@@ -7,7 +7,7 @@
 
 import { generarPDF, textoReferencia, textoPlan, sinFechaOriginal } from './pdf.js';
 import { blobABase64, fmtFecha, fmtNum, isoLocal, slug, FORMATO1 } from './util.js';
-import { calculosHerbicida, codigoSios } from './modelo.js';
+import { calculosHerbicida, codigoSios, nuevaAveria } from './modelo.js';
 
 export function nombreBase(p) {
   return `${p.fecha}_${p.tipo}_${p.ref}${p.rev > 1 ? `_v${p.rev}` : ''}_${slug(p.capataz)}`;
@@ -44,6 +44,9 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
   const datos = structuredClone(parte);
   // Jornada sin trabajos: no viajan trabajos, tajos ni fotos que se hubieran apuntado antes de marcarla.
   if (datos.sinTrabajos) for (const k of ['trabajos', 'formato1', 'tajos', 'realizados', 'vagones', 'drp']) if (Array.isArray(datos[k])) datos[k] = [];
+  // «Máquina averiada» desmarcada: no viaja la fecha ni el motivo que se hubieran escrito.
+  if (datos.averia && !datos.averia.si) datos.averia = nuevaAveria();
+  const averia = parte.averia && parte.averia.si ? parte.averia : null;
   // Las filas del desplegable de desvíos son de la pantalla: lo que vale es el texto `desvio`.
   for (const t of datos.tajos || []) delete t.filasDesvio;
   const fotos = [];
@@ -98,7 +101,7 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
       `Fotos_${base}.txt`, { type: 'text/plain' }),
   ];
   const asunto = `PARTE LAV · ${parte.tipo} · ${fmtFecha(parte.fecha)} · ${parte.ref}` +
-    `${parte.rev > 1 ? ` rev. ${parte.rev}` : ''} · ${parte.capataz}${parte.sinTrabajos ? ' · SIN TRABAJOS' : ''}`;
+    `${parte.rev > 1 ? ` rev. ${parte.rev}` : ''} · ${parte.capataz}${parte.sinTrabajos ? ' · SIN TRABAJOS' : ''}${averia ? ' · AVERIADA' : ''}`;
   // Aviso para la oficina (no para el operario): fotos de galería sin fecha original.
   const sinFecha = [
     ...parte.trabajos.map((t, i) => ({ nombre: `trabajo ${i + 1}`, n: t.fotos.filter(sinFechaOriginal).length, de: t.fotos.length })),
@@ -108,6 +111,7 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
   const sinFotos = (parte.trabajos || []).map((t, i) => ({ t, i })).filter(({ t }) => t.sinFotos && !t.noRealizado);
   const lineas = [
     `Parte ${parte.tipo} de la jornada ${fmtFecha(parte.fecha)}${parte.nocturna ? ' (nocturna)' : ''}.`,
+    ...(averia ? [`MÁQUINA AVERIADA (${fmtFecha(averia.fecha)}): ${String(averia.motivo || '').trim().replace(/\.$/, '')}.`] : []),
     parte.sinTrabajos
       ? `${parte.tipo === 'MAQUINARIA' ? 'Lo rellena' : 'Capataz'}: ${parte.capataz}. JORNADA SIN TRABAJOS: ${parte.motivoSinTrabajos || ''}.` +
         `${parte.tipo === 'MAQUINARIA' ? ` Máquina: ${(parte.maquinasVia || []).map((m) => m.descripcion).filter(Boolean).join('; ') || (parte.maquina && parte.maquina.descripcion) || ''}.` : ''}`

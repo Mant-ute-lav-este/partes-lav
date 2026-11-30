@@ -2,6 +2,12 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.32.0 · 2026-11-30 (casilla «Máquina averiada» en MAQUINARIA)
+- En los partes de maquinaria de vía, locomotora y dresina, dentro del apartado de la máquina, hay una casilla **«Máquina averiada»**. Al marcarla pide la **fecha de la avería** (sale puesta la del parte y se puede cambiar) y el **motivo** (texto libre); los dos son obligatorios para cerrar. Se puede marcar con trabajos hechos o junto con «Jornada sin trabajos».
+- PDF: franja roja debajo de la cabecera, «MÁQUINA AVERIADA · Fecha de la avería: … / Motivo: …». Correo: el asunto acaba en « · AVERIADA» (sigue empezando por «PARTE LAV») y el texto lleva «MÁQUINA AVERIADA (fecha): motivo.». En la lista de Inicio, «Averiada» en rojo.
+- Datos_: campo nuevo `averia` `{ si, fecha, motivo }` en los partes de MAQUINARIA (`docs/DATOS-PARTE.md`); la `version` sigue en 1. Si se marca y luego se desmarca, no viaja lo escrito.
+- Esquema de los partes del móvil a 5: `migrarParte` pone `averia` sin marcar a los borradores de MAQUINARIA. Los demás tipos no cambian; cerrados y enviados no se tocan. Servidor sin cambios.
+
 ## 0.31.0 · 2026-11-30 (precarga del planificador, oculta: nadie la ve hasta poner `planActiva` o `planProbadores`)
 - Para los capataces no cambia nada a la vista. Sí cambia para todos: los borradores pasan al esquema 4 y cada trabajo de INFRA y SUPER lleva `plan: []` en el Datos_ (el portal lo acepta; vacío = cruce de siempre).
 - Prueba de extremo a extremo con el servidor de pruebas y el portal real en modo prueba (30/11): el trabajo cargado del plan se une a su id en el portal. Arreglado lo que salió: tras el primer «Entrar» con correo y PIN no se bajaba el plan hasta volver a abrir la app.

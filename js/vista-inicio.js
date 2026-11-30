@@ -6,7 +6,7 @@ import { esc, uuid, fechaLocal, isoLocal, fmtFecha, fmtFechaHora } from './util.
 import { SUBTIPOS_MAQ, subtipoDe } from './validaciones.js';
 import {
   PREFIJO_REF, claveContador, nuevaMaquinaVia, nuevoTajo, nuevoRealizado, ultimoParteDe, apartadosCopiables, repetirParte, ESQUEMA,
-  camposHerbicida,
+  camposHerbicida, nuevaAveria,
 } from './modelo.js';
 import { herbicidaCfg } from './vista-herbicida.js';
 import { estado, ir, render, guardarYa, maquinasViaCfg, capatazComoPersona, medidasCfg } from './estado.js';
@@ -42,7 +42,7 @@ export function itemParte(p) {
   <button class="item item-parte ${p.estado}" data-action="abrir" data-id="${p.id}">
     <span class="etiqueta ${p.tipo.toLowerCase()}">${p.tipo === 'MAQUINARIA' ? SUBTIPOS_MAQ[subtipoDe(p)].prefijo : p.tipo}</span>
     <span class="item-info"><strong>${fmtFecha(p.fecha)}${p.nocturna ? ' · noche' : ''}</strong> · ${esc(p.ref)}${p.rev > 1 ? ` rev. ${p.rev}` : ''}
-      <br><small>${textoCuenta(p)} · ${estadoTexto(p)}</small></span>
+      <br><small>${p.averia && p.averia.si ? '<span class="falta">Averiada</span> · ' : ''}${textoCuenta(p)} · ${estadoTexto(p)}</small></span>
     <span class="flecha">›</span>
   </button>`;
   // Papelera solo en borradores: lo cerrado o enviado no se borra desde la lista.
@@ -227,6 +227,7 @@ async function crearParte(tipo, maquina, sub, fecha, nocturna, copia = null) {
     app: { version: APP_VERSION },
   };
   if (tipo === 'HERBICIDA') Object.assign(estado.parte, camposHerbicida());
+  if (tipo === 'MAQUINARIA') estado.parte.averia = nuevaAveria();
   if (sub === 'via') {
     const m = maquina || {};
     Object.assign(estado.parte, {
