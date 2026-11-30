@@ -92,7 +92,8 @@ export async function sincronizar({ avisar = false, lista = true } = {}) {
   // El plan del portal, después de la cola (que un portal lento no retrase un parte) y sin esperarlo:
   // corta a los 15 s, un solo intento, y si falla no se avisa (el parte se hace a mano).
   // No se vuelve a pintar la pantalla al llegar (cortaría lo que esté escribiendo): se ve al siguiente pintado.
-  if (listaOk) {
+  // Con lista: false (justo tras el primer «Entrar», que ya acaba de bajar la lista) también se pide.
+  if (listaOk || !lista) {
     descargarPlan(estado.config, estado.perfil)
       .then(async () => { estado.plan = (await db.kvGet(CLAVE_PLAN)) || null; })
       .catch(() => {});

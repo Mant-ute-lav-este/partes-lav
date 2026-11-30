@@ -634,6 +634,15 @@ prueba('planificador: descarga del plan al sincronizar y guardado en el móvil (
   }
 });
 
+// Prueba de extremo a extremo del 30/11/2026: tras el primer «Entrar» con correo y PIN, vista-acceso
+// descarga la lista y llama a sincronizar({ lista: false }); el plan no se bajaba hasta volver a abrir la app.
+prueba('planificador: tras el primer «Entrar» (sincronizar sin lista) también se baja el plan', async () => {
+  const acceso = await (await fetch('../js/vista-acceso.js', { cache: 'no-store' })).text();
+  const est = await (await fetch('../js/estado.js', { cache: 'no-store' })).text();
+  cierto(acceso.includes('sincronizar({ lista: false })'), 'vista-acceso sigue sincronizando sin lista tras entrar');
+  cierto(/if \(listaOk \|\| !lista\) \{\s*descargarPlan\(/.test(est), 'sincronizar() baja el plan también cuando no se pide la lista');
+});
+
 // Trabajos del portal de ejemplo (inventados), con la forma que contó Juan el 18/11/2026.
 const PLAN_EJ = {
   bateo: {
