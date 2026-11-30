@@ -19,7 +19,7 @@ import { CLAVE_PLAN } from './plan.js';
 import { app, estado, sincronizar, refrescarVista, ir, guardarYa } from './estado.js';
 import { onInput, onChange, onSubmit, onClick } from './eventos.js';
 
-export const APP_VERSION = '0.30.1';
+export const APP_VERSION = '0.31.0';
 
 // ---------- Arranque ----------
 
