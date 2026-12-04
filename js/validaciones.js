@@ -417,12 +417,14 @@ export function faltasRealizado(r) {
   return e;
 }
 
-/** «Máquina averiada» marcada: pide la fecha y el motivo (también en una jornada sin trabajos). */
+/** «Máquina averiada» marcada: pide fecha, hora, lugar y motivo (también en una jornada sin trabajos). */
 function faltasAveria(p) {
   const a = p.averia;
   if (!a || !a.si) return [];
   return [
     !a.fecha && 'Máquina averiada: pon la fecha de la avería.',
+    !horaValida(a.hora) && 'Máquina averiada: pon la hora de la avería.',
+    !String(a.lugar || '').trim() && 'Máquina averiada: escribe dónde se ha averiado.',
     !String(a.motivo || '').trim() && 'Máquina averiada: escribe el motivo.',
   ].filter(Boolean);
 }

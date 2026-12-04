@@ -44,7 +44,7 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
   const datos = structuredClone(parte);
   // Jornada sin trabajos: no viajan trabajos, tajos ni fotos que se hubieran apuntado antes de marcarla.
   if (datos.sinTrabajos) for (const k of ['trabajos', 'formato1', 'tajos', 'realizados', 'vagones', 'drp']) if (Array.isArray(datos[k])) datos[k] = [];
-  // «Máquina averiada» desmarcada: no viaja la fecha ni el motivo que se hubieran escrito.
+  // «Máquina averiada» desmarcada: no viaja lo que se hubiera escrito (fecha, hora, lugar, motivo).
   if (datos.averia && !datos.averia.si) datos.averia = nuevaAveria();
   const averia = parte.averia && parte.averia.si ? parte.averia : null;
   // Las filas del desplegable de desvíos son de la pantalla: lo que vale es el texto `desvio`.
@@ -111,7 +111,8 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
   const sinFotos = (parte.trabajos || []).map((t, i) => ({ t, i })).filter(({ t }) => t.sinFotos && !t.noRealizado);
   const lineas = [
     `Parte ${parte.tipo} de la jornada ${fmtFecha(parte.fecha)}${parte.nocturna ? ' (nocturna)' : ''}.`,
-    ...(averia ? [`MÁQUINA AVERIADA (${fmtFecha(averia.fecha)}): ${String(averia.motivo || '').trim().replace(/\.$/, '')}.`] : []),
+    ...(averia ? [`MÁQUINA AVERIADA el ${fmtFecha(averia.fecha)}${averia.hora ? ` a las ${averia.hora}` : ''}` +
+      `${String(averia.lugar || '').trim() ? ` en ${String(averia.lugar).trim()}` : ''}: ${String(averia.motivo || '').trim().replace(/\.$/, '')}.`] : []),
     parte.sinTrabajos
       ? `${parte.tipo === 'MAQUINARIA' ? 'Lo rellena' : 'Capataz'}: ${parte.capataz}. JORNADA SIN TRABAJOS: ${parte.motivoSinTrabajos || ''}.` +
         `${parte.tipo === 'MAQUINARIA' ? ` Máquina: ${(parte.maquinasVia || []).map((m) => m.descripcion).filter(Boolean).join('; ') || (parte.maquina && parte.maquina.descripcion) || ''}.` : ''}`

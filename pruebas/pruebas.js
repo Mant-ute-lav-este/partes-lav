@@ -1174,33 +1174,35 @@ prueba('jornada sin trabajos en maquinaria (avería): vía, locomotora y dresina
   igual(JSON.parse(await r.archivos[1].text()).trabajos, [], 'sin trabajos');
 });
 
-prueba('máquina averiada (vía, locomotora y dresina): fecha y motivo obligatorios; sale en el PDF, el correo y el Datos_', async () => {
+prueba('máquina averiada (vía, locomotora y dresina): fecha, hora, lugar y motivo obligatorios; sale en el PDF, el correo y el Datos_', async () => {
   const casos = [['vía', ej.parteMaqVia(), val.validarMaq], ['locomotora', ej.parteLoco(), val.validarLD], ['dresina', ej.parteLoco('dresina'), val.validarLD]];
   const foto = await jpeg();
   const leer = async () => foto;
   const pideAveria = (validarX, p) => validarX(p).map((x) => x.msg).filter((m) => m.startsWith('Máquina averiada'));
   const motivo = 'Rotura del latiguillo hidráulico';
+  const ok = { si: true, fecha: '2026-11-29', hora: '03:15', lugar: 'PK 322+500, vía 2', motivo };
   for (const [nombre, base, validarX] of casos) {
     const con = (averia, extra = {}) => ({ ...base, ...extra, averia });
     // Sin marcar, no se pide nada.
     igual(pideAveria(validarX, con(modelo.nuevaAveria())), [], `${nombre}: sin marcar`);
     // Marcada, pide fecha y motivo (también en una jornada sin trabajos).
     for (const extra of [{}, { sinTrabajos: true, motivoSinTrabajos: 'Avería de maquinaria o vehículos' }]) {
-      igual(pideAveria(validarX, con({ si: true, fecha: '', motivo: '  ' }, extra)),
-        ['Máquina averiada: pon la fecha de la avería.', 'Máquina averiada: escribe el motivo.'], `${nombre}: faltan los dos`);
-      igual(pideAveria(validarX, con({ si: true, fecha: '2026-11-29', motivo }, extra)), [], `${nombre}: completa`);
+      igual(pideAveria(validarX, con({ si: true, fecha: '', hora: '3:1', lugar: ' ', motivo: '  ' }, extra)),
+        ['Máquina averiada: pon la fecha de la avería.', 'Máquina averiada: pon la hora de la avería.',
+          'Máquina averiada: escribe dónde se ha averiado.', 'Máquina averiada: escribe el motivo.'], `${nombre}: faltan los cuatro`);
+      igual(pideAveria(validarX, con(ok, extra)), [], `${nombre}: completa`);
     }
-    const p = con({ si: true, fecha: '2026-11-29', motivo });
+    const p = con(ok);
     const pdf = (await textosDelPdf(p)).texto;
-    cierto(pdf.includes('MÁQUINA AVERIADA') && pdf.includes('29/11/2026') && pdf.includes(motivo), `${nombre}: PDF`);
+    cierto(pdf.includes('MÁQUINA AVERIADA') && pdf.includes('29/11/2026 a las 03:15') && pdf.includes('PK 322+500, vía 2') && pdf.includes(motivo), `${nombre}: PDF`);
     const r = await prepararEnvio(p, ej.config, leer, 'prueba');
     cierto(r.asunto.startsWith('PARTE LAV · ') && r.asunto.endsWith('· AVERIADA'), `${nombre}: ${r.asunto}`);
-    cierto(r.cuerpo.includes(`MÁQUINA AVERIADA (29/11/2026): ${motivo}.`) && r.cuerpoGmail.includes('MÁQUINA AVERIADA'), `${nombre}: ${r.cuerpo}`);
-    igual(JSON.parse(await r.archivos[1].text()).averia, { si: true, fecha: '2026-11-29', motivo }, `${nombre}: Datos_`);
-    const s = await prepararEnvio(con({ si: true, fecha: '2026-11-29', motivo }, { sinTrabajos: true, motivoSinTrabajos: 'x' }), ej.config, leer, 'prueba');
+    cierto(r.cuerpo.includes(`MÁQUINA AVERIADA el 29/11/2026 a las 03:15 en PK 322+500, vía 2: ${motivo}.`) && r.cuerpoGmail.includes('MÁQUINA AVERIADA'), `${nombre}: ${r.cuerpo}`);
+    igual(JSON.parse(await r.archivos[1].text()).averia, ok, `${nombre}: Datos_`);
+    const s = await prepararEnvio(con(ok, { sinTrabajos: true, motivoSinTrabajos: 'x' }), ej.config, leer, 'prueba');
     cierto(s.asunto.endsWith('· SIN TRABAJOS · AVERIADA'), `${nombre}: ${s.asunto}`);
     // Marcada y luego desmarcada: lo escrito no viaja ni se ve.
-    const q = con({ si: false, fecha: '2026-11-29', motivo });
+    const q = con({ ...ok, si: false });
     const rq = await prepararEnvio(q, ej.config, leer, 'prueba');
     cierto(!rq.asunto.includes('AVERIADA') && !rq.cuerpo.includes('AVERIADA'), `${nombre}: desmarcada`);
     igual(JSON.parse(await rq.archivos[1].text()).averia, modelo.nuevaAveria(), `${nombre}: Datos_ limpio`);
@@ -1212,8 +1214,13 @@ prueba('máquina averiada (vía, locomotora y dresina): fecha y motivo obligator
     cierto(!('averia' in JSON.parse(await rv.archivos[1].text())), `${nombre}: parte antiguo`);
     // Borrador antiguo: gana la casilla sin marcar y nada más.
     const b = { ...borrador(structuredClone(viejo)), esquema: 4 };
-    const esperado = JSON.stringify({ ...b, esquema: 5, averia: modelo.nuevaAveria() });
-    igual(JSON.stringify(modelo.migrarParte(b)), esperado, `${nombre}: migración 4 → 5`);
+    const esperado = JSON.stringify({ ...b, esquema: modelo.ESQUEMA, averia: modelo.nuevaAveria() });
+    igual(JSON.stringify(modelo.migrarParte(b)), esperado, `${nombre}: migración 4 → 6`);
+    // Borrador de la 0.32.0 (esquema 5) con la avería ya marcada: gana hora y lugar vacíos y conserva lo escrito.
+    const b5 = { ...borrador(structuredClone(base)), esquema: 5, averia: { si: true, fecha: '2026-11-29', motivo } };
+    igual(modelo.migrarParte(b5).averia, { si: true, fecha: '2026-11-29', hora: '', lugar: '', motivo }, `${nombre}: migración 5 → 6`);
+    igual(pideAveria(validarX, b5), ['Máquina averiada: pon la hora de la avería.', 'Máquina averiada: escribe dónde se ha averiado.'], `${nombre}: tras migrar pide hora y lugar`);
+    igual(JSON.stringify(modelo.migrarParte(structuredClone({ ...b5, esquema: 5 }))), JSON.stringify(b5), `${nombre}: repetirlo no cambia nada`);
   }
   const infra = { ...borrador(ej.parteInfra()), esquema: 4 };
   cierto(!('averia' in modelo.migrarParte(infra)), 'INFRA no lleva avería');

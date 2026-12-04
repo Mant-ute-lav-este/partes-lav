@@ -383,8 +383,9 @@ function avisoAveria(c, parte) {
   c.y += 1.5;
   fila(c, [{
     w: AN, b: true, s: 10, color: [170, 0, 0],
-    t: `MÁQUINA AVERIADA · Fecha de la avería: ${fmtFecha(a.fecha)}\nMotivo: ${String(a.motivo || '').trim()}`,
-  }], { minH: 11 });
+    t: `MÁQUINA AVERIADA · ${fmtFecha(a.fecha)}${a.hora ? ` a las ${a.hora}` : ''}` +
+      `${String(a.lugar || '').trim() ? `\nLugar: ${String(a.lugar).trim()}` : ''}\nMotivo: ${String(a.motivo || '').trim()}`,
+  }], { minH: 15 });
 }
 
 /** Jornada en la que no se pudo trabajar: una sección con el motivo, en rojo, y las observaciones. */

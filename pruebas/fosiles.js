@@ -23,13 +23,14 @@
 //   0.31.0 esquema 4: trabajo.plan (ids del planificador del portal; [] = trabajo a mano). Solo INFRA y
 //          SUPER. Todos los fósiles de arriba son anteriores: se les quita y migrarParte lo pone.
 //   0.32.0 esquema 5: averia { si, fecha, motivo } en los partes de MAQUINARIA («Máquina averiada»).
+//   0.33.0 esquema 6: averia.hora y averia.lugar.
 // Antes de la 0.5.0 (2026-10-02, un solo día de pruebas) no hay partes guardados que importen.
 // Las fotos tienen la misma forma desde la primera versión.
 
 import * as ej from './ejemplos.js';
 
 /** Versiones de las que se hacen fósiles: una por cada cambio de forma del parte. */
-export const VERSIONES = ['0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.8.3', '0.9.1', '0.9.4', '0.9.8', '0.10.0', '0.11.0', '0.13.0', '0.15.0', '0.20.0', '0.21.0'];
+export const VERSIONES = ['0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.8.3', '0.9.1', '0.9.4', '0.9.8', '0.10.0', '0.11.0', '0.13.0', '0.15.0', '0.20.0', '0.21.0', '0.32.0'];
 
 const num = (v) => v.split('.').map(Number);
 /** ¿La versión `v` es anterior a `a`? */
@@ -78,6 +79,7 @@ export function fosil(p, v) {
   if (antes(v, '0.20.0')) quitar(f, 'sinTrabajos', 'motivoSinTrabajos');
   if (antes(v, '0.21.0')) quitar(f, 'drp');
   if (antes(v, '0.32.0')) quitar(f, 'averia');
+  else if (antes(v, '0.33.0') && f.averia) quitar(f.averia, 'hora', 'lugar');
   if (f.trabajos) f.trabajos = f.trabajos.map((t) => trabajoFosil(t, v));
   // Un SUPER antiguo sin fotos de telefonema (la foto obligatoria llegó después): se dejan las que hay.
   return f;

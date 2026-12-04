@@ -2,6 +2,12 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.33.0 · 2026-12-04 (hora y lugar de la avería)
+- «Máquina averiada» pide además la **hora de la avería** (hh:mm) y **dónde se ha averiado** (texto libre: PK, estación, base…). Los cuatro datos (fecha, hora, lugar y motivo) son obligatorios para cerrar.
+- PDF: «MÁQUINA AVERIADA · 03/12/2026 a las 03:15», con el lugar y el motivo debajo. Correo: «MÁQUINA AVERIADA el 03/12/2026 a las 03:15 en PK 322+500: motivo.».
+- Datos_: `averia` pasa a `{ si, fecha, hora, lugar, motivo }` (campos nuevos; la `version` sigue en 1). Los partes enviados con la 0.32.0 no los llevan.
+- Esquema de los partes del móvil a 6: `migrarParte` añade `hora` y `lugar` vacíos a la avería de los borradores de MAQUINARIA, sin tocar lo ya escrito (un borrador con la avería marcada pedirá hora y lugar al cerrarlo). Servidor sin cambios.
+
 ## 0.32.0 · 2026-11-30 (casilla «Máquina averiada» en MAQUINARIA)
 - En los partes de maquinaria de vía, locomotora y dresina, dentro del apartado de la máquina, hay una casilla **«Máquina averiada»**. Al marcarla pide la **fecha de la avería** (sale puesta la del parte y se puede cambiar) y el **motivo** (texto libre); los dos son obligatorios para cerrar. Se puede marcar con trabajos hechos o junto con «Jornada sin trabajos».
 - PDF: franja roja debajo de la cabecera, «MÁQUINA AVERIADA · Fecha de la avería: … / Motivo: …». Correo: el asunto acaba en « · AVERIADA» (sigue empezando por «PARTE LAV») y el texto lleva «MÁQUINA AVERIADA (fecha): motivo.». En la lista de Inicio, «Averiada» en rojo.

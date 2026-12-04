@@ -64,14 +64,16 @@ export function seccionTajo(t, i, total) {
     </div>`;
 }
 
-/** «Máquina averiada»: casilla en el apartado de la máquina; al marcarla pide fecha y motivo. */
+/** «Máquina averiada»: casilla en el apartado de la máquina; al marcarla pide fecha, hora, lugar y motivo. */
 function bloqueAveria(p) {
   const a = p.averia || {};
   return `
       <label class="check"><input type="checkbox" data-bind="averia.si" data-rerender ${a.si ? 'checked' : ''}>
         <span>Máquina averiada</span></label>
       ${a.si ? `
-      <label class="campo"><span>Fecha de la avería <span class="oblig">obligatorio</span></span><input type="date" data-bind="averia.fecha" value="${esc(a.fecha)}"></label>
+      <div class="dos"><label class="campo"><span>Fecha de la avería <span class="oblig">obligatorio</span></span><input type="date" data-bind="averia.fecha" value="${esc(a.fecha)}"></label>
+        ${campoHora('Hora de la avería <span class="oblig">obligatorio</span>', 'averia.hora', a.hora)}</div>
+      ${campo('Dónde se ha averiado <span class="oblig">obligatorio</span>', 'averia.lugar', a.lugar, 'autocomplete="off" placeholder="PK, estación, base…"')}
       <label class="campo"><span>Motivo de la avería <span class="oblig">obligatorio</span></span><textarea data-bind="averia.motivo" rows="3">${esc(a.motivo)}</textarea></label>` : ''}`;
 }
 
