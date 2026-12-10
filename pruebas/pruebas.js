@@ -5,9 +5,9 @@
 import * as util from '../js/util.js';
 import * as db from '../js/db.js';
 import { textoReferencia, textoPlan, generarPDF } from '../js/pdf.js';
-import { carpetaDestino, nombreBase, prepararEnvio, archivosParaServidor } from '../js/envio.js';
-import { esHeic, procesarFoto } from '../js/fotos.js';
-import { procesarSalida, descartarDelMovil } from '../js/salida.js';
+import { carpetaDestino, nombreBase, prepararEnvio, archivosParaServidor, prepararEnvioQueQuepa, pesoParte, factorParaCaber, MAX_PARTE_BYTES, MIN_FACTOR_FOTO } from '../js/envio.js';
+import { esHeic, procesarFoto, reducirFoto, detalleFalloFoto, navegadorCorto } from '../js/fotos.js';
+import { procesarSalida, descartarDelMovil, rechazadoPorPeso, rehacerEntradaPesada } from '../js/salida.js';
 import { limpiarFotosAntiguas, textoEspacio } from '../js/espacio.js';
 import { iniciarFallos, registrarFallo, apuntarSesionCerrada, cerrarSesionesPendientes } from '../js/fallos.js';
 import { leerAspecto, guardarAspecto, aplicarAspecto } from '../js/aspecto.js';
@@ -1271,6 +1271,66 @@ prueba('fotos: un archivo que no es imagen da error', async () => {
   await falla(() => procesarFoto(f, { origen: 'galeria', fase: 'antes', etiqueta: 'x', ref: 'x' }), 'archivo roto');
 });
 
+prueba('fotos: el fallo de una foto guarda la causa real para la hoja Errores', async () => {
+  const f = new File(['esto no es una foto'], 'nota.jpg', { type: 'image/jpeg' });
+  let error = null;
+  try { await procesarFoto(f, { origen: 'galeria', fase: 'antes', etiqueta: 'x', ref: 'x' }); } catch (e) { error = e; }
+  cierto(error, 'debía fallar');
+  const ua = 'Mozilla/5.0 (Linux; Android 14; K; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36';
+  const t = detalleFalloFoto(error, f, ua);
+  cierto(t.startsWith('formato · image/jpeg 0 KB'), t);
+  cierto(t.includes('ini 65 73 74 6f 20 6e 6f 20'), `sin los primeros bytes: ${t}`);
+  cierto(t.endsWith('Chrome 131 · Android 14 · webview'), t);
+  cierto(t.length <= 200, `más de 200 caracteres (se cortaría): ${t.length}`);
+  cierto(!/\d{6,}/.test(t), 'con 6 cifras seguidas la limpieza de fallos.js lo taparía');
+  igual(navegadorCorto('Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36'),
+    'SamsungBrowser 26 · Android 13');
+  igual(navegadorCorto('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'otro navegador');
+});
+
+prueba('fotos: reducirFoto encoge la foto ya sellada', async () => {
+  const b = await reducirFoto(await jpeg(1600, 1200), 0.5);
+  const img = await createImageBitmap(b);
+  igual([img.width, img.height], [800, 600]);
+});
+
+prueba('envío: factorParaCaber', () => {
+  const MB = 1048576;
+  igual(factorParaCaber(10 * MB, 8 * MB), 1, 'cabe: no se toca');
+  const f = factorParaCaber(44 * MB, 40 * MB);
+  cierto(f > 0.6 && f < 0.7, `44 MB con 40 de fotos: lado a ~0,65 (${f})`);
+  igual(factorParaCaber(500 * MB, 499 * MB), MIN_FACTOR_FOTO, 'nunca por debajo del mínimo');
+  cierto(factorParaCaber(23 * MB, 22.9 * MB) <= 0.95, 'siempre baja algo si no cabe');
+});
+
+prueba('envío: un parte que no cabe en el correo se manda con las fotos reducidas', async () => {
+  // Foto con ruido (no se comprime): pesa de verdad.
+  const cv = document.createElement('canvas');
+  cv.width = 2000; cv.height = 1500;
+  const cx = cv.getContext('2d');
+  const d = cx.createImageData(2000, 1500);
+  for (let i = 0; i < d.data.length; i++) d.data[i] = (i % 4 === 3) ? 255 : Math.random() * 255;
+  cx.putImageData(d, 0, 0);
+  const pesada = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.92));
+  const p = ej.parteInfra();
+  const n = Math.ceil((28 * 1048576) / (pesada.size * 1.34));
+  const base = p.trabajos[0].fotos[0];
+  p.trabajos[0].fotos = Array.from({ length: n }, (_, i) => ({ ...base, id: `fp${i}` }));
+  p.trabajos[1].fotos = [];
+  const leer = async () => pesada;
+  const sinReducir = await prepararEnvio(p, ej.config, leer, 'prueba');
+  cierto(pesoParte(sinReducir) > MAX_PARTE_BYTES, `la prueba necesita un parte que no quepa (${pesoParte(sinReducir)})`);
+  const r = await prepararEnvioQueQuepa(p, ej.config, leer, 'prueba', reducirFoto);
+  cierto(pesoParte(r) <= MAX_PARTE_BYTES, `sigue sin caber: ${Math.round(pesoParte(r) / 1048576)} MB`);
+  cierto(r.reducidas > 0 && r.reducidas < 1, 'debía decir que ha reducido');
+  cierto(/AVISO: fotos reducidas/.test(r.cuerpo) && r.cuerpo.trim().endsWith('No cambies los adjuntos.'), 'aviso para la oficina antes de la última línea');
+  igual(JSON.parse(await r.archivos[2].text()).fotos.length, n, 'van todas las fotos');
+  // Uno que cabe no se toca.
+  const pequeno = await prepararEnvioQueQuepa(ej.parteInfra(), ej.config, async () => jpeg(), 'prueba', reducirFoto);
+  igual(pequeno.reducidas, 0);
+  cierto(!/fotos reducidas/.test(pequeno.cuerpo));
+});
+
 // ---------- cola de salida (servidor simulado con fetch falso) ----------
 
 async function conFetch(falso, fn) {
@@ -1450,6 +1510,38 @@ prueba('salida: si el servidor rechaza, se queda en cola con el error', () => co
   const g = await db.getParte(p.id);
   igual(g.errorEnvio, 'Tu registro aún no está aprobado por la oficina.');
   await db.borrarParte(p.id);
+}));
+
+prueba('salida: un parte rechazado por peso se rehace en la cola (mismo envío) y sale', () => conPerfil(async () => {
+  const p = ej.parteInfra();
+  p.estado = 'en-cola';
+  const otro = ej.parteInfra();
+  otro.estado = 'en-cola';
+  otro.errorEnvio = 'Tu registro aún no está aprobado por la oficina.';
+  const id = crypto.randomUUID();
+  try {
+    await db.putParte(p);
+    await db.putParte(otro);
+    await db.putSalida({ id, parteId: p.id, creado: '2026-11-14T22:00:00+01:00', datos: { ref: p.ref, archivos: ['pesado'] } });
+    await conFetch(async () => respuesta({ ok: false, error: 'El parte pesa demasiado (28 MB). Quita alguna foto.' }), () => procesarSalida());
+    cierto(rechazadoPorPeso(await db.getParte(p.id)), 'debía quedar rechazado por peso');
+    igual(rechazadoPorPeso(await db.getParte(otro.id)), false, 'otro error no es de peso');
+    igual(await rehacerEntradaPesada(otro.id, { archivos: [] }), 0, 'no toca partes con otro error');
+    igual(await rehacerEntradaPesada(p.id, { ref: p.ref, archivos: ['ligero'] }), 1);
+    const cola = (await db.listarSalida()).filter((x) => x.parteId === p.id);
+    igual(cola.map((x) => [x.id, x.datos.archivos[0], 'error' in x]), [[id, 'ligero', false]], 'mismo envioId, datos nuevos, sin error');
+    igual((await db.getParte(p.id)).errorEnvio, undefined);
+    let mandado = null;
+    const r = await conFetch(async (url, op) => { mandado = JSON.parse(op.body); return respuesta({ ok: true, recibido: '2026-12-10T10:00:00+01:00' }); }, () => procesarSalida());
+    igual(r.enviados, 1);
+    igual([mandado.envioId, mandado.archivos[0]], [id, 'ligero']);
+    igual((await db.getParte(p.id)).estado, 'enviado');
+    igual(await rehacerEntradaPesada(p.id, { archivos: [] }), 0, 'uno enviado no se toca');
+  } finally {
+    for (const x of await db.listarSalida()) if ([p.id, otro.id].includes(x.parteId)) await db.borrarSalida(x.id);
+    await db.borrarParte(p.id);
+    await db.borrarParte(otro.id);
+  }
 }));
 
 prueba('salida: sin conexión no pierde nada', () => conPerfil(async () => {

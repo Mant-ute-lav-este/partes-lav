@@ -2,6 +2,14 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.34.0 · 2026-12-10 (partes que pesan demasiado y causa real de las fotos que fallan)
+- Repaso de la hoja Errores del 10/11 al 10/12: 31 de 54 errores eran «El parte pesa demasiado» (un mismo parte de 28 MB reintentado desde el 25/10) y 21 «formato no compatible» en fotos de galería.
+- **Las fotos se reducen solas si el parte no cabe en el correo.** Al preparar el envío se mide el parte como lo mide el servidor (PDF + Datos_ + Fotos_ + DRP); si pasa de 22 MB (el servidor corta en 24) se vuelve a hacer con las fotos más pequeñas, desde las originales, hasta 3 veces y nunca por debajo del 40 % del lado (el sello debe leerse). El correo lleva «AVISO: fotos reducidas (lado al N %)…». Si ni así cabe, dice que se corrija el parte quitando fotos.
+- **Partes ya atascados en la cola por peso** (enviados con 0.33.0 o antes): al abrir el parte, la app prepara de nuevo el envío con las fotos reducidas, cambia lo que lleva su entrada de la cola (mismo envioId) y lo manda. `rechazadoPorPeso` y `rehacerEntradaPesada` en `js/salida.js` (sw.js no cambia).
+- El aviso de peso al cerrar ya no dice «puede que no llegue»: dice que se reducirán las fotos y cuántas quitar para evitarlo.
+- **Fotos que no se pueden abrir:** la hoja Errores guarda ahora la causa técnica (motivo, tipo y tamaño, primeros bytes del archivo, error de los dos decodificadores y navegador/Android/webview) en lugar del texto que ve el capataz. Lo que ve el capataz no cambia.
+- Servidor sin cambios. 190 pruebas.
+
 ## 0.33.0 · 2026-12-04 (hora y lugar de la avería)
 - «Máquina averiada» pide además la **hora de la avería** (hh:mm) y **dónde se ha averiado** (texto libre: PK, estación, base…). Los cuatro datos (fecha, hora, lugar y motivo) son obligatorios para cerrar.
 - PDF: «MÁQUINA AVERIADA · 03/12/2026 a las 03:15», con el lugar y el motivo debajo. Correo: «MÁQUINA AVERIADA el 03/12/2026 a las 03:15 en PK 322+500: motivo.».

@@ -2,10 +2,11 @@
 // cobertura) o, como alternativa, por Gmail; y la corrección con una revisión nueva.
 
 import * as db from './db.js';
-import { prepararEnvio, compartir, archivosParaServidor } from './envio.js';
+import { prepararEnvioQueQuepa, compartir, archivosParaServidor } from './envio.js';
+import { reducirFoto } from './fotos.js';
 import { generarPDF } from './pdf.js';
 import { quitarFotosQueFaltan, colaAtascada, HORAS_EMERGENCIA, migrarParte } from './modelo.js';
-import { procesarSalida, descartarDelMovil } from './salida.js';
+import { procesarSalida, descartarDelMovil, rechazadoPorPeso, rehacerEntradaPesada } from './salida.js';
 import { esc, uuid, isoLocal, fmtFecha, fmtFechaHora, toast, FORMATO1 } from './util.js';
 import { estado, ir, render, guardarYa, registrarSync } from './estado.js';
 import { cabeceraParte, refParte } from './campos.js';
@@ -54,6 +55,7 @@ export function vEnvioServidor() {
     <section class="tarjeta pendiente">
       <h2>${p.errorEnvio ? 'No se ha podido enviar' : 'Enviando…'}</h2>
       <p>${p.errorEnvio ? esc(p.errorEnvio) : 'Si no hay cobertura, se enviará solo en cuanto vuelva, aunque cierres la app.'}</p>
+      ${e.error ? `<p class="error">${esc(e.error)}</p>` : ''}
       ${resumenEnvio(p)}
       <button class="btn primario" data-action="reintentar-salida">Intentarlo ahora</button>
       ${atascado ? `<p class="error">Lleva más de ${HORAS_EMERGENCIA} horas sin llegar a la oficina.</p>
@@ -183,18 +185,38 @@ export async function prepararEnvioActual() {
   render();
   try {
     // Sin fotos en el móvil ya no se puede volver a mandar: solo se puede ver el PDF, sin anexo.
-    const r = p.fotosBorradas ? { pdf: await generarPDF(p, estado.config, APP_VERSION) } : await prepararEnvio(p, estado.config, async (id) => {
+    // Si no cabe en el correo, las fotos se reducen solas (prepararEnvioQueQuepa).
+    const r = p.fotosBorradas ? { pdf: await generarPDF(p, estado.config, APP_VERSION) } : await prepararEnvioQueQuepa(p, estado.config, async (id) => {
       const f = await db.getFoto(id);
       return f && f.blob;
-    }, APP_VERSION);
+    }, APP_VERSION, reducirFoto);
     if (estado.parte !== p) return;
     estado.envio = { listo: true, ...r };
+    if (await rehacerColaPesada(p, estado.envio)) return;
   } catch (e) {
     console.error(e);
     if (estado.parte !== p) return;
     estado.envio = { listo: false, error: e.message };
   }
   if (estado.vista === 'envio') render();
+}
+
+/**
+ * Partes que ya estaban en la cola y el servidor rechazó por peso (hasta la 0.33.0 no se reducían
+ * las fotos): se cambia lo que lleva su entrada de la cola por el envío recién preparado, que ya
+ * cabe, y se vuelve a intentar. Mismo envioId: si el primero hubiera llegado, el servidor no lo repite.
+ * Devuelve true si lo ha hecho.
+ */
+async function rehacerColaPesada(p, e) {
+  if (!rechazadoPorPeso(p) || !e || !e.listo || !e.archivos) return false;
+  const archivos = await archivosParaServidor(e);
+  if (!await rehacerEntradaPesada(p.id, { ref: p.ref, asunto: e.asunto, cuerpo: e.cuerpo, archivos })) return false;
+  delete p.errorEnvio;
+  render();
+  toast('Fotos reducidas para que quepa en el correo. Enviando…', 4000);
+  registrarSync();
+  await procesarYMostrar(p.id);
+  return true;
 }
 
 export async function enviar() {

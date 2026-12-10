@@ -2,7 +2,7 @@
 // añadirlas desde la cámara o la galería, verlas en grande y borrarlas.
 
 import * as db from './db.js';
-import { procesarFoto } from './fotos.js';
+import { procesarFoto, detalleFalloFoto } from './fotos.js';
 import { registrarFallo } from './fallos.js';
 import {
   pendientesDelPlan, cargarDelPlan, detallePlan, esPlanificado, marcaPlan, sobrantesAlQuitar, quitarSobrantes,
@@ -472,7 +472,7 @@ export async function anadirFotos(archivos, { fase, origen, formato = false, tra
       ok++;
     } catch (e) {
       console.error(e);
-      registrarFallo('foto', `${textoErrorFoto(e, file)} [${file.type || 'sin tipo'}, ${Math.round(file.size / 1024)} KB]`);
+      registrarFallo('foto', detalleFalloFoto(e, file));
       fallos.push(textoErrorFoto(e, file));
     }
     if (trasCada) await trasCada(k);

@@ -160,7 +160,7 @@ async function abrirImagen(file) {
   // Chrome aplica la orientación EXIF al decodificar, así la foto no sale girada.
   try {
     return await createImageBitmap(file, { imageOrientation: 'from-image' });
-  } catch {
+  } catch (e1) {
     const url = URL.createObjectURL(file);
     try {
       const img = new Image();
@@ -168,10 +168,61 @@ async function abrirImagen(file) {
       img.src = url;
       await img.decode();
       return img;
+    } catch (e2) {
+      // Se guardan los dos fallos para la hoja Errores (ver detalleFalloFoto).
+      throw Object.assign(e2 instanceof Error ? e2 : new Error(String(e2)), { primero: e1 });
     } finally {
       URL.revokeObjectURL(url);
     }
   }
+}
+
+/** Los primeros bytes de un archivo en hexadecimal («ff d8 ff e1 …»): dicen qué es de verdad, diga lo que diga su tipo. */
+export function cabeceraHex(buf, n = 12) {
+  if (!buf) return '';
+  return [...new Uint8Array(buf, 0, Math.min(n, buf.byteLength))].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+}
+
+/** Navegador en pocas palabras para la hoja Errores: «Chrome 131 · Android 14», «SamsungBrowser 26 · Android 13 · webview». */
+export function navegadorCorto(ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '') {
+  const marca = /(SamsungBrowser|EdgA|OPR|Firefox|MiuiBrowser|HuaweiBrowser|Chrome)\/(\d+)/.exec(ua);
+  const android = /Android (\d+(?:\.\d+)?)/.exec(ua);
+  return [marca ? `${marca[1]} ${marca[2]}` : 'otro navegador', android ? `Android ${android[1]}` : '', /; wv\)/.test(ua) ? 'webview' : '']
+    .filter(Boolean).join(' · ');
+}
+
+/** Texto técnico de una foto que no se ha podido usar, para saber la causa real (no lo ve el capataz). */
+export function detalleFalloFoto(e, file, ua) {
+  const nombre = (x) => (x && (x.name || x.constructor?.name)) || '?';
+  const causa = e && e.causa;
+  const fallo = causa
+    ? `${causa.primero ? `${nombre(causa.primero)}/` : ''}${nombre(causa)}: ${String(causa.message || '').slice(0, 50)}`
+    : `${nombre(e)}: ${String((e && e.message) || '').slice(0, 50)}`;
+  return `${(e && e.motivo) || 'otro'}${e && e.heic ? ' heic' : ''} · ${(file && file.type) || 'sin tipo'} ${Math.round(((file && file.size) || 0) / 1024)} KB` +
+    ` · ini ${(e && e.cabecera) || '?'} · ${fallo} · ${navegadorCorto(ua)}`;
+}
+
+/**
+ * Vuelve a hacer una foto ya sellada más pequeña (`factor` del lado, 0-1). El sello va dentro
+ * de la imagen, así que se encoge con ella. Para que un parte con muchas fotos quepa en el correo.
+ */
+export async function reducirFoto(blob, factor, calidad = 0.75) {
+  const img = await abrirImagen(blob);
+  const w0 = img.width || img.naturalWidth;
+  const h0 = img.height || img.naturalHeight;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w0 * factor));
+  canvas.height = Math.max(1, Math.round(h0 * factor));
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  if (img.close) img.close();
+  const r = await new Promise((res, rej) => canvas.toBlob(
+    (b) => (b ? res(b) : rej(Object.assign(new Error('No se pudo reducir la foto'), { motivo: 'memoria' }))), 'image/jpeg', calidad,
+  ));
+  canvas.width = 0;
+  canvas.height = 0;
+  return r;
 }
 
 function ajustarTexto(ctx, texto, anchoMax, tam) {
@@ -213,7 +264,9 @@ export async function procesarFoto(file, { origen, fase, etiqueta, ref, faseTxt,
   try {
     img = await decodificar(file, heic);
   } catch (e) {
-    throw Object.assign(new Error('No se pudo abrir la imagen'), { motivo: 'formato', heic, sinConexion: Boolean(e && e.heicSinConvertir), causa: e });
+    throw Object.assign(new Error('No se pudo abrir la imagen'), {
+      motivo: 'formato', heic, sinConexion: Boolean(e && e.heicSinConvertir), causa: e, cabecera: cabeceraHex(buf),
+    });
   }
   const w0 = img.width || img.naturalWidth;
   const h0 = img.height || img.naturalHeight;

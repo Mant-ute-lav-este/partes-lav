@@ -143,6 +143,61 @@ export async function prepararEnvio(parte, config, leerFoto, versionApp) {
   return { pdf, archivos, drp, asunto, cuerpo, cuerpoGmail };
 }
 
+/**
+ * Peso del parte tal como lo mide el servidor (mandarParte_): bytes de PDF, Datos_, Fotos_ (las fotos
+ * en base64 dentro) y DRP. El servidor rechaza a partir de 24 MB (MAX_ADJUNTOS_BYTES); aquí se apunta
+ * a 22 para dejar margen.
+ */
+export const MAX_PARTE_BYTES = 22 * 1048576;
+export const pesoParte = ({ archivos, drp = [] }) => [...archivos, ...drp].reduce((a, f) => a + f.size, 0);
+
+/**
+ * Factor del lado de las fotos para que el parte quepa. `peso` es lo que pesa ahora con fotos a
+ * escala `actual`, `fotos` lo que pesan ellas (el resto no se reduce). El peso de una foto va con
+ * su área: lado × √(proporción). Nunca por debajo de MIN_FACTOR_FOTO (el sello dejaría de leerse).
+ */
+export const MIN_FACTOR_FOTO = 0.4;
+export function factorParaCaber(peso, fotos, actual = 1, max = MAX_PARTE_BYTES) {
+  if (peso <= max) return actual;
+  const resto = peso - fotos;
+  const proporcion = Math.max(0.01, (max * 0.95 - resto) / Math.max(1, fotos));
+  return Math.max(MIN_FACTOR_FOTO, Math.min(actual * 0.95, actual * Math.sqrt(proporcion)));
+}
+
+/**
+ * Como prepararEnvio, pero si el parte no cabe en el correo vuelve a hacerlo con las fotos más
+ * pequeñas (`reducir(blob, factor)`), siempre desde las originales. Devuelve además `reducidas`
+ * (factor usado, o 0 si no hizo falta). Si ni al mínimo cabe, error: hay que quitar fotos.
+ */
+export async function prepararEnvioQueQuepa(parte, config, leerFoto, versionApp, reducir) {
+  let r = await prepararEnvio(parte, config, leerFoto, versionApp);
+  let factor = 1;
+  for (let intento = 0; intento < 3 && pesoParte(r) > MAX_PARTE_BYTES && factor > MIN_FACTOR_FOTO; intento++) {
+    const fotos = r.archivos[2].size;
+    factor = factorParaCaber(pesoParte(r), fotos, factor);
+    const memo = new Map();
+    const leerReducida = async (id) => {
+      if (!memo.has(id)) {
+        const b = await leerFoto(id);
+        // Los DRP no son fotos: van tal cual.
+        const esDrp = (parte.drp || []).some((d) => d.id === id);
+        memo.set(id, b && !esDrp ? await reducir(b, factor) : b);
+      }
+      return memo.get(id);
+    };
+    r = await prepararEnvio(parte, config, leerReducida, versionApp);
+  }
+  if (pesoParte(r) > MAX_PARTE_BYTES) {
+    throw new Error(`El parte pesa demasiado (${Math.round(pesoParte(r) / 1048576)} MB) aunque se reduzcan las fotos. ` +
+      'Pulsa «Corregir el parte», quita algunas fotos y envía la corrección; luego descarta este.');
+  }
+  if (factor >= 1) return { ...r, reducidas: 0 };
+  // Aviso para la oficina, antes de la última línea («Enviado desde la app…»).
+  const nota = `AVISO: fotos reducidas (lado al ${Math.round(factor * 100)} %) para que el parte quepa en el correo.`;
+  const conNota = (t) => { const l = t.split('\n'); l.splice(l.length - 1, 0, nota); return l.join('\n'); };
+  return { ...r, cuerpo: conNota(r.cuerpo), cuerpoGmail: conNota(r.cuerpoGmail), reducidas: factor };
+}
+
 /** Lo que se manda al servidor: PDF y DRP en base64 (sin tocar sus bytes); Datos y Fotos como texto. */
 export async function archivosParaServidor({ archivos, drp = [] }) {
   const lista = [];

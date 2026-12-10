@@ -48,6 +48,30 @@ async function procesar() {
   return { enviados, pendientes: (await db.listarSalida()).length };
 }
 
+/** ¿El servidor rechazó el parte por peso? (mandarParte_: «El parte pesa demasiado (N MB)…») */
+export const rechazadoPorPeso = (p) => Boolean(p && p.estado === 'en-cola' && /pesa demasiado/i.test(p.errorEnvio || ''));
+
+/**
+ * Cambia lo que lleva en la cola un parte rechazado por peso por `datos` (preparados de nuevo, con
+ * las fotos reducidas) y le quita el error. Mismo envioId: si el primero hubiera llegado, el
+ * servidor no lo repite. Devuelve cuántas entradas ha cambiado (0 si no era el caso).
+ */
+export async function rehacerEntradaPesada(parteId, datos) {
+  const p = await db.getParte(parteId);
+  if (!rechazadoPorPeso(p)) return 0;
+  const cola = (await db.listarSalida()).filter((x) => x.parteId === parteId);
+  for (const it of cola) {
+    it.datos = datos;
+    delete it.error;
+    await db.putSalida(it);
+  }
+  if (cola.length) {
+    delete p.errorEnvio;
+    await db.putParte(p);
+  }
+  return cola.length;
+}
+
 /**
  * Quita del móvil un parte cerrado o en cola que no se va a enviar: su entrada en la cola, sus
  * fotos y el parte. Las dos colas (esta y la de sw.js) ya aguantan que el parte no esté.

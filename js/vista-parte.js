@@ -263,8 +263,8 @@ async function avisoPeso(p) {
     const quitar = fotosAQuitar(bytes, factor);
     if (!quitar) return null;
     return `Este parte pesa unos ${Math.round(pesoCorreoMB(bytes, factor))} MB y el correo admite unos ${LIMITE_CORREO_MB}. ` +
-      `Quita unas ${quitar} foto${quitar === 1 ? '' : 's'} o puede que no llegue a la oficina.\n\n` +
-      'Cancelar: volver al parte para quitar fotos.\nAceptar: seguir y cerrarlo igualmente.';
+      `Si lo cierras así, la app reducirá las fotos al enviarlo y se verán con menos detalle. Para evitarlo, quita unas ${quitar} foto${quitar === 1 ? '' : 's'}.\n\n` +
+      'Cancelar: volver al parte para quitar fotos.\nAceptar: seguir y cerrarlo así.';
   } catch (e) {
     return null;   // el aviso es una ayuda: si falla la medida, el parte se cierra como siempre
   }
