@@ -43,6 +43,17 @@ export async function anotarArranque({
 export const esAndroid = () => /Android/i.test(navigator.userAgent);
 export const esInstalada = () => matchMedia('(display-mode: standalone)').matches;
 
+/** iPhone o iPad (el iPad moderno dice ser un Mac, pero tiene pantalla táctil). */
+export const esIphone = (ua = navigator.userAgent, plataforma = navigator.platform, toques = navigator.maxTouchPoints) =>
+  /iPhone|iPad|iPod/i.test(ua) || (plataforma === 'MacIntel' && toques > 1);
+
+/**
+ * En iPhone, abierta en Safari y no desde el icono: Safari guarda sus partes aparte de los del icono y el
+ * iPhone borra los datos de una web que no se abre en 7 días. Hay que avisar para que la instalen.
+ */
+export const avisarSafari = ({ iphone = esIphone(), instalada = esInstalada() || navigator.standalone === true } = {}) =>
+  iphone && !instalada;
+
 /**
  * Qué pasa al tocar 🖼️ Galería: 'directo' = abre el selector como siempre (navegador, iPhone, ordenador
  * y móviles Android donde «Compartir → Partes LAV» aún no está activo); 'activado' = hoja con «Fotos del

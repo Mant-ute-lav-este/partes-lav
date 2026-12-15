@@ -489,3 +489,21 @@ export function quitarFotosQueFaltan(p, existe) {
   }
   return quitadas;
 }
+
+// ---------- Volver al parte tras el PIN ----------
+// En iPhone (y a veces en Android) el sistema recarga la app al volver de la cámara o de otra app: sale el
+// PIN y parecía que el parte se había borrado. Se apunta en kv `dondeEstaba` el borrador abierto
+// ({ parteId, vista, trabajoIdx, hora } en ms) y tras el PIN se vuelve a él si no han pasado más de 2 horas.
+export const CLAVE_DONDE = 'dondeEstaba';
+export const HORAS_VOLVER = 2;
+
+/** A dónde volver tras el PIN: { vista, trabajoIdx } o null (entonces, Inicio). */
+export function volverA(donde, parte, ahora = Date.now()) {
+  if (!donde || !parte || parte.id !== donde.parteId || parte.estado !== 'borrador') return null;
+  if (!(ahora - donde.hora >= 0 && ahora - donde.hora <= HORAS_VOLVER * 3600 * 1000)) return null;
+  const n = (parte.trabajos || []).length;
+  if (donde.vista === 'trabajo' && Number.isInteger(donde.trabajoIdx) && donde.trabajoIdx >= 0 && donde.trabajoIdx < n) {
+    return { vista: 'trabajo', trabajoIdx: donde.trabajoIdx };
+  }
+  return { vista: 'parte', trabajoIdx: null };
+}

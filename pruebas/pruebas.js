@@ -3297,6 +3297,40 @@ prueba('compartir: qué ve cada móvil al tocar Galería', async () => {
   igual(modoOrigen({ activo: true, instalada: true, android: true }), 'activado', 'Android con Compartir');
 });
 
+// iPhone en Safari: sus partes van aparte de los del icono y Safari los borra a los 7 días sin uso.
+prueba('iPhone: aviso de instalar solo en Safari', async () => {
+  const { esIphone, avisarSafari } = await import('../js/compartidas.js');
+  const { avisoSafari } = await import('../js/vista-acceso.js');
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  const ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0 Mobile Safari/537.36';
+  igual(esIphone(IPHONE, 'iPhone', 5), true, 'iPhone');
+  igual(esIphone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 5), true, 'iPad (dice ser Mac, táctil)');
+  igual(esIphone('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 'MacIntel', 0), false, 'Mac de verdad');
+  igual(esIphone(ANDROID, 'Linux armv8l', 5), false, 'Android');
+  igual(avisarSafari({ iphone: true, instalada: false }), true, 'iPhone en Safari: avisa');
+  igual(avisarSafari({ iphone: true, instalada: true }), false, 'iPhone desde el icono: nada');
+  igual(avisarSafari({ iphone: false, instalada: false }), false, 'Android en Chrome: nada');
+  igual(avisoSafari(false), '', 'sin aviso no pinta nada');
+  igual(avisoSafari(true).includes('Añadir a pantalla de inicio'), true, 'el aviso dice cómo instalar');
+});
+
+// Si el móvil recarga la app con un borrador abierto (iPhone al volver de la cámara), tras el PIN se vuelve a él.
+prueba('volver al parte tras el PIN', async () => {
+  const { volverA } = await import('../js/modelo.js');
+  const ahora = 10 * 3600 * 1000;
+  const p = { id: 'a', estado: 'borrador', trabajos: [{}, {}] };
+  const d = (x) => ({ parteId: 'a', vista: 'trabajo', trabajoIdx: 1, hora: ahora - 60000, ...x });
+  igual(volverA(d(), p, ahora), { vista: 'trabajo', trabajoIdx: 1 }, 'vuelve al trabajo');
+  igual(volverA(d({ vista: 'parte', trabajoIdx: null }), p, ahora), { vista: 'parte', trabajoIdx: null }, 'vuelve al parte');
+  igual(volverA(d({ trabajoIdx: 5 }), p, ahora), { vista: 'parte', trabajoIdx: null }, 'trabajo que ya no existe: al parte');
+  igual(volverA(d({ hora: ahora - 3 * 3600 * 1000 }), p, ahora), null, 'más de 2 horas: a Inicio');
+  igual(volverA(d({ hora: ahora + 60000 }), p, ahora), null, 'hora del futuro (reloj cambiado): a Inicio');
+  igual(volverA(d(), { ...p, estado: 'en-cola' }, ahora), null, 'ya no es borrador: a Inicio');
+  igual(volverA(d(), undefined, ahora), null, 'parte borrado: a Inicio');
+  igual(volverA(d({ parteId: 'b' }), p, ahora), null, 'otro parte: a Inicio');
+  igual(volverA(null, p, ahora), null, 'nada apuntado: a Inicio');
+});
+
 prueba('pantallas: hoja «¿De dónde es la foto?» de las dos caras', async () => {
   const hoja = (modo, paso = 'elige', pendiente = { fase: 'despues', origen: 'galeria' }) => (e) => {
     e.vista = 'trabajo'; e.parte = borrador(ej.parteInfra()); e.trabajoIdx = 1;

@@ -2,6 +2,10 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.35.0 · 2026-12-15 (iPhone: aviso de Safari y vuelta al parte tras el PIN)
+- iPhone abierto en Safari (no desde el icono): aviso en bienvenida, PIN e Inicio para instalar la app, y no deja empezar partes nuevos (solo terminar y enviar los que haya). Safari guarda sus partes aparte del icono y el iPhone borra los datos de una web sin uso en 7 días; caso real: un capataz con partes repartidos entre Safari y el icono.
+- Si el móvil recarga la app con un borrador abierto (iPhone al volver de la cámara), tras el PIN se vuelve a ese parte y trabajo en vez de a Inicio (kv `dondeEstaba`, máx. 2 h; `volverA` en modelo.js).
+
 ## 0.34.0 · 2026-12-10 (partes que pesan demasiado y causa real de las fotos que fallan)
 - Repaso de la hoja Errores del 10/11 al 10/12: 31 de 54 errores eran «El parte pesa demasiado» (un mismo parte de 28 MB reintentado desde el 25/10) y 21 «formato no compatible» en fotos de galería.
 - **Las fotos se reducen solas si el parte no cabe en el correo.** Al preparar el envío se mide el parte como lo mide el servidor (PDF + Datos_ + Fotos_ + DRP); si pasa de 22 MB (el servidor corta en 24) se vuelve a hacer con las fotos más pequeñas, desde las originales, hasta 3 veces y nunca por debajo del 40 % del lado (el sello debe leerse). El correo lleva «AVISO: fotos reducidas (lado al N %)…». Si ni así cabe, dice que se corrija el parte quitando fotos.

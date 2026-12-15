@@ -29,7 +29,7 @@ import {
   filasAparato, aplicarAparatos, destinoAparato,
 } from './vista-trabajo.js';
 import { anadirDrp, quitarDrp } from './vista-drp.js';
-import { referenciaDe, borrarPase } from './compartidas.js';
+import { referenciaDe, borrarPase, avisarSafari } from './compartidas.js';
 import {
   abrirOrigenFoto, origenFotoMovil, origenFotoWhatsapp, origenFotoVolver, origenFotoHecho, cerrarOrigenFoto,
 } from './vista-origen-foto.js';
@@ -506,10 +506,12 @@ export async function onClick(e) {
     case 'bloquear': borrarPase().catch(() => {}); ir('pin'); break;   // bloquear acaba también el pase de WhatsApp
     case 'ir-inicio': ir('inicio'); break;
     case 'nuevo':
+      if (avisarSafari()) { toast('En Safari no se pueden empezar partes: abre la app desde su icono.', 5000); break; }
       if (el.dataset.tipo === 'MAQUINARIA') { estado.eligeMaquina = true; render(); } else nuevoParte(el.dataset.tipo);
       break;
     case 'elegir-maquina': {
       estado.eligeMaquina = false;
+      if (avisarSafari()) { render(); break; }
       const m = el.dataset.otra ? { descripcion: '', uic: '', parte: el.dataset.otra, otro: true }
         : maquinasViaCfg()[Number(el.dataset.j)];
       if (m) nuevoParte('MAQUINARIA', m);

@@ -10,10 +10,11 @@ import {
 } from './modelo.js';
 import { herbicidaCfg } from './vista-herbicida.js';
 import { estado, ir, render, guardarYa, maquinasViaCfg, capatazComoPersona, medidasCfg } from './estado.js';
-import { inputConfig } from './vista-acceso.js';
+import { inputConfig, avisoSafari } from './vista-acceso.js';
 import { APP_VERSION } from './app.js';
 import { leerAspecto } from './aspecto.js';
 import { avisoCompartidas, vCompartidas } from './vista-compartidas.js';
+import { avisarSafari } from './compartidas.js';
 
 // ---------- Inicio ----------
 
@@ -77,6 +78,8 @@ export function vInicio() {
   const sinEnviar = ps.filter((p) => p.estado === 'cerrado' || p.estado === 'en-cola');
   // Sin aprobar, el servidor no manda la lista de la oficina: no se pueden empezar partes.
   const pendiente = Boolean(estado.perfil.token && estado.perfil.cuenta === 'pendiente');
+  // iPhone en Safari: no se empiezan partes aquí (se guardarían aparte del icono); solo acabar y enviar los que haya.
+  const safari = avisarSafari();
   return `
   <header class="barra">
     <div><div class="barra-titulo">Partes LAV</div><div class="barra-sub">${esc(estado.perfil.capataz)}</div></div>
@@ -87,9 +90,10 @@ export function vInicio() {
     <div class="aviso">La oficina aún no ha aprobado tu registro. En cuanto lo haga podrás hacer partes:
       la app lo comprueba sola cada vez que la abres.
       <button class="btn secundario" data-action="comprobar-cuenta">Comprobar ahora</button></div>` : ''}
+    ${avisoSafari()}
     ${avisoSinEnviar(sinEnviar)}
     ${avisoCompartidas()}
-    ${pendiente ? '' : `<div class="tipos">
+    ${pendiente || safari ? '' : `<div class="tipos">
       <button class="btn-tipo infra" data-action="nuevo" data-tipo="INFRA"><span class="tipo-grande">INFRA</span><span>Infraestructura</span></button>
       <button class="btn-tipo super" data-action="nuevo" data-tipo="SUPER"><span class="tipo-grande">SUPER</span><span>Superestructura</span></button>
       <button class="btn-tipo maquinaria" data-action="nuevo" data-tipo="MAQUINARIA"><span class="tipo-grande">MAQUINARIA</span><span>Maquinaria de vía</span></button>

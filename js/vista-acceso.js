@@ -7,8 +7,23 @@ import { esc, toast } from './util.js';
 import { estado, ir, sincronizar, cargarConfigServidor } from './estado.js';
 import { barraSimple, conEspera } from './campos.js';
 import { apuntarSesionCerrada } from './fallos.js';
+import { avisarSafari } from './compartidas.js';
 
 export const ITER_PIN = 150000;
+
+/** Aviso para iPhone con la app abierta en Safari (ver avisarSafari en compartidas.js). */
+export function avisoSafari(avisar = avisarSafari()) {
+  if (!avisar) return '';
+  return `
+    <div class="aviso aviso-safari">
+      <p><strong>⚠️ Estás usando la app desde Safari.</strong> En iPhone, lo que haces aquí se guarda aparte del icono
+        de la app, y el iPhone puede borrarlo si pasan unos días sin abrirla.</p>
+      <p>Instálala: toca el botón Compartir de Safari (cuadrado con flecha) → «Añadir a pantalla de inicio».
+        Desde entonces, ábrela <strong>siempre desde ese icono</strong>.</p>
+      <p>Aquí ya no se pueden empezar partes nuevos. Si tienes aquí partes sin enviar, termínalos y envíalos:
+        no se pasan solos al icono.</p>
+    </div>`;
+}
 
 // ---------- Registro con Gmail ----------
 
@@ -16,6 +31,7 @@ export function vBienvenida() {
   return `
   ${barraSimple('Partes LAV')}
   <main class="contenido">
+    ${avisoSafari()}
     <section class="tarjeta">
       <h2>Bienvenido</h2>
       <p>Para usar la app tienes que registrarte con tu correo de Gmail. Solo se hace una vez.</p>
@@ -240,6 +256,7 @@ export function vPin() {
   return `
   <header class="barra"><div class="barra-titulo">Partes LAV</div></header>
   <main class="contenido">
+    ${avisoSafari()}
     <section class="tarjeta centrado">
       <h2>${esc(estado.perfil.capataz)}</h2>
       <form data-form="pin">

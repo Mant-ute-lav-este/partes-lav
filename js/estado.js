@@ -8,7 +8,7 @@ import { procesarSalida } from './salida.js';
 import { enviarFallos } from './fallos.js';
 import { descargarPlan, idsUsadosEnOtros, CLAVE_PLAN } from './plan.js';
 import { esc, isoLocal, normaliza, debounce, toast } from './util.js';
-import { MAQUINAS_VIA_PROVISIONALES, MEDIDAS_PROVISIONALES, persona, claveContador } from './modelo.js';
+import { MAQUINAS_VIA_PROVISIONALES, MEDIDAS_PROVISIONALES, persona, claveContador, CLAVE_DONDE, volverA } from './modelo.js';
 import {
   vBienvenida, vRegEmail, vRegCodigo, vRegNombre, vRegPin, vLogin, vRecEmail, vRecPin, vSetupDatos,
   vSetupCapataz, vSetupPin, vPin,
@@ -65,7 +65,19 @@ export const urls = new Map();   // id de foto → URL para las miniaturas
  * fotos compartidas desde WhatsApp, se abre directamente la hoja para colocarlas.
  */
 export async function entrarApp() {
-  await ir('inicio');
+  // Si el móvil recargó la app con un borrador abierto, se vuelve a él (sin fotos compartidas esperando).
+  let volver = null;
+  try {
+    estado.nCompartidas = (await leerCompartidas()).length;
+    const donde = await db.kvGet(CLAVE_DONDE);
+    if (donde && !estado.nCompartidas) {
+      const p = await db.getParte(donde.parteId);
+      volver = volverA(donde, p);
+      if (volver) { estado.parte = p; estado.trabajoIdx = volver.trabajoIdx; }
+    }
+  } catch { volver = null; }
+  if (volver) await ir(volver.vista);
+  else await ir('inicio');
   if (estado.perfil && estado.perfil.token) sincronizar();
   await avisarDescartadas().catch(() => {});
   if (estado.nCompartidas) await abrirCompartidas();
@@ -186,6 +198,16 @@ export async function ir(vista) {
   render();
   window.scrollTo(0, 0);
   if (vista === 'envio') prepararEnvioActual();
+  apuntarDonde(vista);
+}
+
+/** Apunta el borrador abierto para volver a él tras el PIN (ver volverA en modelo.js). El PIN no lo borra. */
+function apuntarDonde(vista) {
+  if (vista === 'pin') return;
+  const p = estado.parte;
+  const donde = p && p.estado === 'borrador' && (vista === 'parte' || vista === 'trabajo')
+    ? { parteId: p.id, vista, trabajoIdx: vista === 'trabajo' ? estado.trabajoIdx : null, hora: Date.now() } : null;
+  db.kvSet(CLAVE_DONDE, donde).catch(() => {});
 }
 
 export function render() {

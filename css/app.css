@@ -350,3 +350,5 @@ input.mal { border-color: var(--peligro); outline: 2px solid color-mix(in srgb, 
 .tajo-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tajo-cab h3 { margin: 0; }
 .operacion { border-top: 1px solid var(--borde); margin-top: 12px; padding-top: 4px; }
+.aviso-safari p { margin: 0 0 8px; font-weight: 500; }
+.aviso-safari p:last-child { margin-bottom: 0; }
