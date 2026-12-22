@@ -124,3 +124,29 @@ export function parteLoco(subtipo = 'locomotora') {
   });
   return p;
 }
+
+/** Hoja de una visita de incidencia, completa (primera visita, cerrada). */
+export function hojaIncidencia(tipo = 'INFRA') {
+  const b = base('INCIDENCIA', 'INC-3001-V1');
+  const sup = tipo === 'SUPER';
+  return {
+    formato: 'incidencia-lav', version: 1, id: b.id, ref: b.ref, rev: 1, rectificaA: null, tipo: 'INCIDENCIA', fecha: b.fecha, capataz: b.capataz, personal: b.personal,
+    incidencia: {
+      id: crypto.randomUUID(), numero: '3001', anio: '2026', tipo, nueva: true, distinta: false, editaFijos: false, fijosAntes: '', carpeta: '',
+      fijos: {
+        avisa: 'otro', avisaOtro: 'Logística', fecha: '2026-10-14', hora: '08:14', tramo: sup ? '' : 'TRAMO-A', via: sup ? '' : '1',
+        pkInicio: sup ? '' : '100+000', pkFin: sup ? '' : '100+050', estacion: sup ? 'Estación prueba' : '', aparato: sup ? 'S1 PRU 1' : '',
+        clases: sup ? { comprobacion: true } : { cerramiento: true }, claseTxt: '',
+      },
+    },
+    visita: {
+      id: crypto.randomUUID(), n: 1, ru: '', comunicacion: '08:15', llegada: '08:31', inicio: sup ? '08:40' : '', fin: '10:00', externos: '',
+      medidas: 'Se repara el vallado', obs: '', material: sup ? {} : { colocada: { si: true, cant: '50x50' } }, puntos: [],
+      temp: '', clima: '', sinAveria: false, causa: sup ? { mecanica: true } : {}, noComprueba: {}, accionamientos: {}, elemento: {}, otras: '',
+      queda: 'Sin restricciones', solucion: 'Se sustituye componente', vehiculo: { coche: true }, estado: 'cerrada', pendiente: '', banda: false,
+    },
+    trabajos: [{ id: crypto.randomUUID(), referencia: { tipo: 'VISITA', codigo: '3001' },
+      fotos: ['antes', 'despues', 'impsondeo'].map((fase) => foto(crypto.randomUUID(), fase)) }],
+    formato1: [], estado: b.estado, creado: b.creado, modificado: b.modificado, cierre: b.cierre, envios: [], app: b.app,
+  };
+}

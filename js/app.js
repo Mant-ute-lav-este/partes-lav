@@ -16,10 +16,11 @@ import { anotarArranque, compartirActivo } from './compartidas.js';
 import { entrarConPase } from './vista-compartidas.js';
 import { esc } from './util.js';
 import { CLAVE_PLAN } from './plan.js';
-import { app, estado, sincronizar, refrescarVista, ir, guardarYa } from './estado.js';
+import { CLAVE_INCIDENCIAS } from './incidencias.js';
+import { app, estado, sincronizar, refrescarVista, ir, guardarYa, rellenando } from './estado.js';
 import { onInput, onChange, onSubmit, onClick } from './eventos.js';
 
-export const APP_VERSION = '0.35.0';
+export const APP_VERSION = '0.36.0';
 
 // ---------- Arranque ----------
 
@@ -43,7 +44,7 @@ async function iniciar() {
     // Cuando entra una versión nueva: se recarga sola, salvo a mitad de un parte, que avisa.
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!habiaVersion) return;   // primera instalación: no hace falta recargar
-      if (estado.parte && (estado.vista === 'parte' || estado.vista === 'trabajo')) avisoVersionNueva();
+      if (estado.parte && rellenando()) avisoVersionNueva();
       else location.reload();
     });
   }
@@ -61,7 +62,7 @@ async function iniciar() {
   // app se recarga, no se pierde lo de los últimos instantes (el guardado normal espera medio segundo).
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && estado.parte && estado.parte.estado === 'borrador' &&
-      (estado.vista === 'parte' || estado.vista === 'trabajo')) guardarYa().catch(() => {});
+      rellenando()) guardarYa().catch(() => {});
   });
   app.addEventListener('click', onClick);
   app.addEventListener('input', onInput);
@@ -72,6 +73,7 @@ async function iniciar() {
     estado.perfil = await db.kvGet('perfil');
     estado.otros = (await db.kvGet('otros')) || [];
     estado.plan = (await db.kvGet(CLAVE_PLAN)) || null;   // plan del portal (js/plan.js)
+    estado.incidencias = (await db.kvGet(CLAVE_INCIDENCIAS)) || null;
     await db.kvSet('servidorUrl', SERVIDOR_URL);   // el service worker la lee para enviar en segundo plano
   } catch (e) {
     app.innerHTML = `<p class="error">No se puede usar el almacenamiento del móvil: ${esc(e.message)}</p>`;

@@ -1,7 +1,7 @@
 // Datos del parte: listas fijas, partes nuevos de cada apartado y arreglos de los partes
 // guardados por versiones antiguas. Sin pantalla ni estado.
 
-import { uuid, normaliza } from './util.js';
+import { uuid, normaliza, fechaLocal } from './util.js';
 
 export const FASES = [['antes', 'Antes'], ['durante', 'Durante'], ['despues', 'Después']];
 export const PREFIJO_REF = { INFRA: 'INF', SUPER: 'SUP', MAQUINARIA: 'MAQ', HERBICIDA: 'HER' };
@@ -129,7 +129,7 @@ export function textoMedidas(p) {
 // que es la versión del formato del Datos_ (docs/DATOS-PARTE.md).
 
 /** Esquema de los partes de esta versión de la app. 1 = cualquier parte de antes de la 0.27.0. */
-export const ESQUEMA = 6;
+export const ESQUEMA = 7;
 
 /** Pone al día un borrador guardado por una versión anterior (lo cambia y lo devuelve). */
 export function migrarParte(p) {
@@ -148,6 +148,8 @@ export function migrarParte(p) {
   if (p.tipo === 'MAQUINARIA' && !p.averia) p.averia = nuevaAveria();
   // 5 → 6 (0.33.0): la avería lleva también la hora y el lugar; lo ya escrito se conserva.
   if (p.tipo === 'MAQUINARIA' && p.averia && typeof p.averia === 'object') p.averia = { ...nuevaAveria(), ...p.averia };
+  // 6 → 7: llegan las hojas de INCIDENCIA. Los demás tipos no cambian; a una hoja se le completa lo que falte.
+  if (p.tipo === 'INCIDENCIA') completarHoja(p);
   p.esquema = ESQUEMA;
   return p;
 }
@@ -347,6 +349,38 @@ export function quitarDatosLista(t) {
   return t;
 }
 
+// ---------- Hoja de INCIDENCIA (una visita) ----------
+// Se guarda como un parte más: ver js/incidencias.js.
+
+/** Fotos de los impresos en papel: cada uno es una «fase» en el móvil; al enviarlas salen como T1_impreso_1.jpg. */
+export const FASES_IMPRESO = [['impsondeo', 'Sondeo'], ['impdesvio', 'Inspección de desvío'], ['impcomprob', 'Comprobaciones'], ['imptelefonema', 'Telefonema']];
+export const esImpreso = (fase) => FASES_IMPRESO.some(([f]) => f === fase);
+
+export const nuevosFijos = (hoy = fechaLocal()) => ({
+  avisa: '', avisaOtro: '', fecha: hoy, hora: '', tramo: '', via: '', pkInicio: '', pkFin: '', estacion: '', aparato: '', clases: {}, claseTxt: '',
+});
+
+export const nuevoPunto = () => ({ pk: '', via: '', txt: '' });
+
+export const nuevaVisita = () => ({
+  id: uuid(), n: 1,
+  ru: '', comunicacion: '', llegada: '', inicio: '', fin: '', externos: '',
+  medidas: '', obs: '', material: {}, puntos: [],
+  temp: '', clima: '', sinAveria: false, causa: {}, noComprueba: {}, accionamientos: {}, elemento: {}, otras: '',
+  queda: '', solucion: '', vehiculo: {}, estado: '', pendiente: '', banda: false,
+});
+
+/** Completa un borrador de una versión anterior con lo que le falte (repetible, sin borrar nada). */
+export function completarHoja(p) {
+  if (p.incidencia) p.incidencia.fijos = { ...nuevosFijos(p.fecha), ...p.incidencia.fijos };
+  p.visita = { ...nuevaVisita(), ...p.visita };
+  return p;
+}
+
+/** Pantalla en la que se rellena un borrador, y la de sus fotos: una incidencia es todo una sola hoja. */
+export const vistaDeParte = (p) => (p.tipo === 'INCIDENCIA' ? 'incidencia' : 'parte');
+export const vistaDeFotos = (p) => (p.tipo === 'INCIDENCIA' ? 'incidencia' : 'trabajo');
+
 /** Nombre antiguo de migrarParte (lo usan las pantallas del parte). */
 export const normalizarParte = migrarParte;
 
@@ -501,6 +535,7 @@ export const HORAS_VOLVER = 2;
 export function volverA(donde, parte, ahora = Date.now()) {
   if (!donde || !parte || parte.id !== donde.parteId || parte.estado !== 'borrador') return null;
   if (!(ahora - donde.hora >= 0 && ahora - donde.hora <= HORAS_VOLVER * 3600 * 1000)) return null;
+  if (parte.tipo === 'INCIDENCIA') return { vista: 'incidencia', trabajoIdx: 0 };
   const n = (parte.trabajos || []).length;
   if (donde.vista === 'trabajo' && Number.isInteger(donde.trabajoIdx) && donde.trabajoIdx >= 0 && donde.trabajoIdx < n) {
     return { vista: 'trabajo', trabajoIdx: donde.trabajoIdx };

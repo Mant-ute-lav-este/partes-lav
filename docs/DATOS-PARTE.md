@@ -10,14 +10,14 @@ Por eso los nombres de los campos son un contrato: no se renombran ni se quitan 
 
 ## Versión
 
-- `formato`: siempre `"parte-lav"`.
+- `formato`: `"parte-lav"`; en las visitas de incidencia, `"incidencia-lav"` (ver «INCIDENCIA»).
 - `version`: número entero, hoy `1`. Se **sube** cuando se quita o renombra un campo, o cambia su significado. Añadir campos nuevos **no** sube la versión: quien lee tiene que ignorar los campos que no conoce. Quien lea `version` mayor de la que conoce, debe avisar en lugar de rellenar a ciegas.
 - Una versión más de la app (0.20.x) **no** cambia `version`; esa es solo del formato de los datos. La versión de la app va en `app.version`.
 - En el móvil, el parte lleva además `esquema` (desde la 0.27.0), el número que usa `migrarParte` (`js/modelo.js`) para poner al día los borradores antiguos. Es solo del móvil: `envio.js` lo quita y **no** sale en el Datos_.
 
 ## La prueba que lo vigila
 
-`pruebas/contrato-datos.json` guarda la forma (campos y tipos, sin valores) del Datos_ de los 6 partes de ejemplo (INFRA, SUPER, maquinaria de vía, locomotora, dresina y HERBICIDA). La prueba «contrato: la forma del Datos_…» falla si un cambio añade, quita o cambia el tipo de un campo.
+`pruebas/contrato-datos.json` guarda la forma (campos y tipos, sin valores) del Datos_ de los partes de ejemplo (INFRA, SUPER, maquinaria de vía, locomotora, dresina y HERBICIDA) y de una visita de incidencia de INFRA y otra de SUPER. La prueba «contrato: la forma del Datos_…» falla si un cambio añade, quita o cambia el tipo de un campo.
 
 Si falla, hay que decidir:
 
@@ -74,6 +74,21 @@ Carpeta `AAAA-MM-DD/Herbicida/HER-0001_<capataz>`. El capataz es el aplicador cu
 - **No van en el Datos_ los cálculos** (m² regados, ha, caldo por hectárea, producto total y por hectárea): se calculan así (`calculosHerbicida`, `js/modelo.js`):
   m² del caso = `m2Hechos` si `parcial`, si no `superficie`; ha = suma de m² / 10 000; caldo/ha = `caldo` / ha; producto total (L) = `caldo` × `dosis` / 1000; producto/ha = total / ha. Los números se escriben con coma o punto decimal.
 - El PDF no lleva anexo de fotos: dice «N fotos en la carpeta del parte».
+
+## INCIDENCIA (sin publicar; con el servidor v30)
+
+Cada **visita** a una incidencia es un envío. `formato: "incidencia-lav"`, `tipo: "INCIDENCIA"`. El portal **no** la recibe todavía. De los campos comunes solo lleva `id`, `ref` (`INC-3001-V1`), `rev`, `rectificaA` (solo `{ rev }`), `fecha` (la de llegada), `capataz`, `personal`, `creado`, `cierre`, `app`, `carpeta`, `archivos` y `preparado`.
+
+Carpeta `Incidencias/<año>/<nº>_<4 del id>/V<n>_<fecha>_<hora de llegada>_<4 del id de la visita>`. Una corrección va a la misma carpeta que su visita.
+
+- `incidencia`: `id` (el bueno: Adif puede repetir número), `numero`, `anio`, `tipo` (`INFRA`/`SUPER`), `lugar` (texto ya montado) y `fijos`. Solo si toca: `corregida: true` (se corrigieron los datos fijos) y `distinta: true` (mismo número que otra, pero no es la misma).
+- `incidencia.fijos`: `avisa` (`crc`/`otro`), `avisaOtro`, `fecha`, `hora`, `clases` (casillas marcadas, `{ cerramiento: true }`). INFRA: `tramo`, `via`, `pkInicio`, `pkFin`, `claseTxt`; clases `cerramiento`, `sonicas`, `antivandalicas`, `animales`, `otros`. SUPER: `estacion`, `aparato` (o un PK); clases `ocupacion`, `comprobacion`.
+- `visita`: `id`, `n`, `rev`, `fecha`, `ru`, `comunicacion`, `llegada`, `fin`, `personal[]` (nombres), `externos`, `medidas`, `obs`, `queda`, `solucion`, `vehiculo` (`coche`, `auxiliar`), `fotos{antes, durante, despues}` (cuántas), `impresos[]` (nombres), `estado` (`abierta`/`cerrada`), `pendiente`, `banda`. Si `fin` es menor que `llegada`, acaba al día siguiente.
+  - INFRA: `material` (cantidad escrita libre; `X` si solo se marcó: `colocada`, `cosida`, `espino`, `galvanizado`, `tensor`, `poste`, `candado`) y `puntos[]` (`pk`, `via`, `txt`).
+  - SUPER: `inicio`, `temp`, `clima`, `sinAveria`, `causa`, `noComprueba` (`menos`, `mas`), `accionamientos` (`{ "3": true }`), `elemento`, `otras`.
+- `trabajos[]`: uno solo, para las fotos. `fotos[]` como en los partes; los impresos en papel llevan `fase: "impreso"`, `impreso` (`Sondeo`, `Inspección de desvío`, `Comprobaciones` o `Telefonema`) y archivo `T1_impreso_1.jpg`.
+- Las casillas sin marcar no aparecen, y los minutos de espera y de trabajo no van: se calculan con las horas.
+- La prueba del contrato solo ve las casillas marcadas en `hojaIncidencia` (`pruebas/ejemplos.js`).
 
 ## Campos opcionales (solo aparecen en casos concretos; no vigilados por la prueba)
 

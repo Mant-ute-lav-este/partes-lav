@@ -15,6 +15,7 @@ import { APP_VERSION } from './app.js';
 import { leerAspecto } from './aspecto.js';
 import { avisoCompartidas, vCompartidas } from './vista-compartidas.js';
 import { avisarSafari } from './compartidas.js';
+import { botonIncidencias, grupoHojas } from './vista-incidencias.js';
 
 // ---------- Inicio ----------
 
@@ -32,6 +33,7 @@ export function estadoTexto(p) {
 
 /** «3 trabajo(s)», «2 tajo(s)»… según el tipo de parte. */
 export function textoCuenta(p) {
+  if (p.tipo === 'INCIDENCIA') return `${p.visita.estado === 'abierta' ? 'sigue abierta' : 'cerrada'} · ${p.trabajos[0].fotos.length} foto(s)`;
   if (p.sinTrabajos) return 'Jornada sin trabajos';
   if (p.tipo === 'HERBICIDA') return `${p.trabajos.length} caso(s)`;
   if (p.tipo !== 'MAQUINARIA') return `${p.trabajos.length} trabajo(s)`;
@@ -76,6 +78,7 @@ export function avisoSinEnviar(pendientes) {
 export function vInicio() {
   const ps = estado.lista.slice().sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''));
   const sinEnviar = ps.filter((p) => p.estado === 'cerrado' || p.estado === 'en-cola');
+  const partes = ps.filter((p) => p.tipo !== 'INCIDENCIA');   // las hojas de incidencia van en su propio grupo
   // Sin aprobar, el servidor no manda la lista de la oficina: no se pueden empezar partes.
   const pendiente = Boolean(estado.perfil.token && estado.perfil.cuenta === 'pendiente');
   // iPhone en Safari: no se empiezan partes aquí (se guardarían aparte del icono); solo acabar y enviar los que haya.
@@ -98,10 +101,12 @@ export function vInicio() {
       <button class="btn-tipo super" data-action="nuevo" data-tipo="SUPER"><span class="tipo-grande">SUPER</span><span>Superestructura</span></button>
       <button class="btn-tipo maquinaria" data-action="nuevo" data-tipo="MAQUINARIA"><span class="tipo-grande">MAQUINARIA</span><span>Maquinaria de vía</span></button>
       ${herbicidaCfg().visible ? '<button class="btn-tipo herbicida" data-action="nuevo" data-tipo="HERBICIDA"><span class="tipo-grande">HERBICIDA</span><span>Campaña de herbicida</span></button>' : ''}
+      ${botonIncidencias()}
     </div>`}
-    ${grupo('Pendientes de enviar', sinEnviar)}
-    ${grupo('Borradores', ps.filter((p) => p.estado === 'borrador'))}
-    ${grupo('Enviados', ps.filter((p) => p.estado === 'enviado').slice(0, 30))}
+    ${grupoHojas()}
+    ${grupo('Pendientes de enviar', sinEnviar.filter((p) => p.tipo !== 'INCIDENCIA'))}
+    ${grupo('Borradores', partes.filter((p) => p.estado === 'borrador'))}
+    ${grupo('Enviados', partes.filter((p) => p.estado === 'enviado').slice(0, 30))}
     ${ps.length || pendiente ? '' : '<p class="vacio">Aún no hay partes. Pulsa uno de los botones de arriba para empezar.</p>'}
   </main>
   ${estado.menu ? vMenu() : ''}

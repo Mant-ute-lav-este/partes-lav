@@ -1829,16 +1829,17 @@ function formaDe(valor, ruta, salida) {
   }
   return salida;
 }
-prueba('contrato: la forma del Datos_ de los 5 tipos de parte no cambia sin avisar', async () => {
+prueba('contrato: la forma del Datos_ de cada tipo de parte y de las incidencias no cambia sin avisar', async () => {
   const casos = {
     INFRA: infra(), SUPER: conExtras(ej.parteSuper()), 'MAQUINARIA-via': maqVia(),
     'MAQUINARIA-locomotora': loco(), 'MAQUINARIA-dresina': loco('dresina'), HERBICIDA: conExtras(ej.parteHerbicida()),
+    'INCIDENCIA-infra': ej.hojaIncidencia('INFRA'), 'INCIDENCIA-super': ej.hojaIncidencia('SUPER'),
   };
   const actual = {};
   for (const [nombre, p] of Object.entries(casos)) {
     const e = await prepararEnvio(p, ej.config, async () => jpeg(), 'prueba');
     const datos = JSON.parse(await e.archivos.find((a) => a.name.startsWith('Datos_')).text());
-    igual([datos.formato, Number.isInteger(datos.version)], ['parte-lav', true], `${nombre}: formato y versión del Datos_`);
+    igual([datos.formato, Number.isInteger(datos.version)], [p.tipo === 'INCIDENCIA' ? 'incidencia-lav' : 'parte-lav', true], `${nombre}: formato y versión del Datos_`);
     const forma = formaDe(datos, '', {});
     actual[nombre] = Object.fromEntries(Object.keys(forma).sort().map((k) => [k || '(raíz)', [...forma[k]].sort().join('|')]));
   }
@@ -1940,6 +1941,7 @@ prueba('servidor: subir la lista cambia solo los ajustes que trae y conserva los
     jefatura: 'J', ambito: 'A', empresa: 'E', lineaInfra: 'L040', lineaSuper: 'L038',
     herbicidaActiva: 'no', herbicidaProbadores: '',   // los pone configurar() (v28)
     planActiva: 'no', planProbadores: '',             // los pone configurar() (v29)
+    incidenciasActiva: 'no', incidenciasProbadores: '', incidenciasOficina: '',   // y estos (v30)
   }), 'cambia lo de la lista, conserva «copia» y el ajuste que no conoce');
   const claves = E.hojas.Ajustes._d.slice(1).map((f) => f[0]).filter(Boolean);
   igual(claves.length, new Set(claves).size, 'sin claves repetidas en la hoja');
@@ -2143,6 +2145,230 @@ prueba('servidor: planificado (v29): oculto por ajustes, sin bloqueo al llamar a
   igual(E.post({ peticion: crypto.randomUUID(), accion: 'cargarLista', clave: 'clave-prueba',
     config: { formato: 'config-partes-lav', nombre: 'L', cabecera: {} } }).ok, true);
   igual(E.s.ajustes_().planActiva, 'sí', 'la cabecera conserva planActiva');
+});
+
+// ---------- servidor: incidencias (v30) ----------
+
+const idInc = (n) => `${String(n).repeat(8).slice(0, 8)}-0000-4000-8000-000000000000`;
+
+/** Datos_ de una visita, con la forma que hará la app. Todo inventado. */
+function datosVisita({ inc = idInc(1), numero = '9001', id = crypto.randomUUID(), n = 1, rev = 1, fecha = '2026-01-10', llegada = '15:45',
+  estado = 'abierta', pendiente = estado === 'abierta' ? 'Cambiar pieza' : '', fijos = {}, incidencia = {}, visita = {}, ...resto } = {}) {
+  return {
+    formato: 'incidencia-lav', version: 1, tipo: 'INCIDENCIA', ref: `INC-${numero}-V${n}`, rev, fecha,
+    carpeta: `Incidencias/2026/${numero}_${inc.slice(0, 4)}/V${n}_${fecha}_${llegada.replace(':', '')}_${id.slice(0, 4)}`,
+    incidencia: { id: inc, numero, anio: '2026', tipo: 'SUPER', lugar: 'Estación X · S1', fijos: { fecha: '2026-01-10', estacion: 'Estación X', ...fijos }, ...incidencia },
+    visita: { id, n, rev, fecha, llegada, estado, pendiente, banda: false, medidas: 'Se revisa', ...visita }, ...resto,
+  };
+}
+
+async function servidorIncidencias() {
+  const E = await servidorListo();
+  E.ajuste = (clave, valor) => { E.hojas.Ajustes._d.find((f) => f[0] === clave)[1] = valor; };
+  E.ajuste('incidenciasActiva', 'sí');
+  E.hojas.Usuarios.appendRow(['ofi@ejemplo.test', 'Oficina Prueba', 'activo', 's', 'h', '0', '0', '2026-01-01', '']);
+  E.ajuste('incidenciasOficina', 'ofi@ejemplo.test');
+  E.oficina = E.s.crearSesion_('ofi@ejemplo.test');
+  E.sobre = (datos, extra = {}) => E.parte({ ref: datos.ref, asunto: 'PARTE LAV · INCIDENCIA', archivos: [
+    { nombre: 'Parte_x.pdf', base64: btoa('%PDF-prueba') }, { nombre: 'Datos_x.txt', texto: JSON.stringify(datos) }], ...extra });
+  E.visita = (o, extra) => E.post(E.sobre(datosVisita(o), extra));
+  E.lista = (token = E.token) => E.post({ accion: 'incidencias', token, peticion: crypto.randomUUID() });
+  E.una = (id = idInc(1)) => E.lista().incidencias.find((i) => i.id === id);
+  E.poner = (estado, token = E.oficina, id = idInc(1)) => E.post({ accion: 'estadoIncidencia', token, id, estado, peticion: crypto.randomUUID() });
+  return E;
+}
+
+prueba('servidor: incidencias (v30): apagadas de fábrica y solo las ve quien debe', async () => {
+  const E = await servidorListo();
+  const config = (token = E.token) => E.post({ accion: 'config', token, peticion: crypto.randomUUID() }).config.incidencias;
+  const lista = () => E.post({ accion: 'incidencias', token: E.token, peticion: crypto.randomUUID() });
+  const ajuste = (clave, valor) => { E.hojas.Ajustes._d.find((f) => f[0] === clave)[1] = valor; };
+  igual(config(), { activa: false, probador: false, visible: false, oficina: false }, 'apagada');
+  igual(lista().ok, false, 'sin verla, no hay lista');
+  ajuste('incidenciasOficina', 'ana@ejemplo.test');
+  igual(config().oficina, false, 'oficina, pero apagada');
+  ajuste('incidenciasProbadores', 'ANA@ejemplo.test');
+  igual(config(), { activa: false, probador: true, visible: true, oficina: true }, 'probadora y oficina');
+  igual(lista().incidencias, [], 'vacía');
+  E.hojas.Usuarios.appendRow(['pen@ejemplo.test', 'Pendiente Prueba', 'pendiente', 's', 'h', '0', '0', '2026-01-01', '']);
+  ajuste('incidenciasActiva', 'sí');
+  const pen = E.s.crearSesion_('pen@ejemplo.test');
+  igual(config(pen).visible, false, 'cuenta pendiente');
+  igual(E.post({ accion: 'incidencias', token: pen }).ok, false, 'cuenta pendiente, sin lista');
+});
+
+prueba('servidor: incidencia: primera visita, segunda de otro capataz y cierre', async () => {
+  const E = await servidorIncidencias();
+  E.props.PORTAL_URL = 'https://portal.simulado/partes';
+  E.props.PORTAL_CLAVE = 'clave-prueba';
+  igual(E.visita({ visita: { banda: true } }).ok, true);
+  igual(E.correos.length, 1, 'un correo');
+  cierto(E.correos[0].subject.startsWith('PARTE LAV · INCIDENCIA'), 'el asunto que lee el flujo');
+  igual(E.portal.length, 0, 'al portal no van todavía');
+  let i = E.una();
+  igual([i.numero, i.anio, i.tipo, i.estado, i.pendiente, i.banda], ['9001', '2026', 'SUPER', 'abierta', 'Cambiar pieza', true]);
+  igual(i.fijos.estacion, 'Estación X');
+  igual([i.visitas.length, i.visitas[0].n, i.visitas[0].nombre, i.visitas[0].mia, i.visitas[0].medidas], [1, 1, 'Ana Prueba', true, 'Se revisa']);
+  cierto(!JSON.stringify(E.lista()).includes('@ejemplo.test'), 'la lista no lleva correos');
+  igual(E.visita({ n: 2, llegada: '23:10', estado: 'cerrada' }, { token: E.oficina }).ok, true);
+  i = E.una();
+  igual([i.estado, i.pendiente, i.banda, i.visitas.map((v) => v.n), i.visitas[1].mia], ['cerrada', '', false, [1, 2], false]);
+  igual(E.hojas.Incidencias._d.length, 2, 'una sola incidencia');
+  igual(E.s.ajustes_().incidenciasActiva, 'sí');
+  igual(E.post({ accion: 'config', token: E.token }).ultimos.INC, undefined, 'no cuenta como nº de parte');
+});
+
+prueba('servidor: incidencia: reenviar no duplica y una corrección sustituye a su visita', async () => {
+  const E = await servidorIncidencias();
+  const id = crypto.randomUUID();
+  const p = E.sobre(datosVisita({ id }));
+  E.post(p);
+  igual(E.post({ ...p, peticion: crypto.randomUUID() }).repetido, true);
+  igual([E.correos.length, E.una().visitas.length], [1, 1], 'reenvío');
+  E.visita({ id, rev: 2, visita: { medidas: 'Corregido' }, estado: 'cerrada' });
+  let i = E.una();
+  igual([i.visitas.length, i.visitas[0].rev, i.visitas[0].medidas, i.estado], [1, 2, 'Corregido', 'cerrada']);
+  E.visita({ id, rev: 1 });   // la primera, que llega tarde
+  i = E.una();
+  igual([i.visitas[0].rev, i.estado], [2, 'cerrada'], 'una revisión vieja no pisa a la nueva');
+});
+
+prueba('servidor: incidencia: manda la última visita, aunque lleguen desordenadas o con la fecha mal', async () => {
+  const E = await servidorIncidencias();
+  const id1 = crypto.randomUUID();
+  E.visita({ n: 2, fecha: '2026-01-12', estado: 'cerrada' });
+  E.visita({ id: id1, n: 1, fecha: '2026-01-10' });
+  igual(E.una().estado, 'cerrada', 'la de antes llega después');
+  igual(E.una().visitas.map((v) => v.n), [1, 2], 'en orden');
+  E.visita({ id: id1, rev: 2, n: 1, fecha: '2026-01-10' });
+  igual(E.una().estado, 'cerrada', 'corregir una visita vieja no reabre');
+  // Una fecha del futuro no deja la incidencia bloqueada: la oficina la puede cerrar.
+  E.visita({ inc: idInc(2), numero: '9002', fecha: '2099-01-01' });
+  igual(E.poner('cerrada', E.oficina, idInc(2)).ok, true);
+  igual(E.una(idInc(2)).estado, 'cerrada');
+  // Dos visitas que se solapan: manda la que acabó más tarde, no la que llegó más tarde.
+  const una = (n, o) => E.visita({ inc: idInc(n), numero: `900${n}`, ...o });
+  una(3, { n: 1, llegada: '08:00', estado: 'cerrada', visita: { fin: '14:00' } });
+  una(3, { n: 2, llegada: '10:00', visita: { fin: '11:00' } });
+  igual(E.una(idInc(3)).estado, 'cerrada', 'la que acabó a las 14:00 la cerró');
+  // La que pasa de medianoche acaba al día siguiente.
+  una(4, { n: 1, llegada: '23:10', estado: 'cerrada', visita: { fin: '00:50' } });
+  una(4, { n: 2, llegada: '23:20', visita: { fin: '23:50' } });
+  igual(E.una(idInc(4)).estado, 'cerrada', 'acabó a las 00:50 del día siguiente');
+});
+
+prueba('servidor: incidencia: cerrar y reabrir es solo de la oficina, y queda anotado', async () => {
+  const E = await servidorIncidencias();
+  const id = crypto.randomUUID();
+  E.visita({ id });
+  cierto(/oficina/.test(E.poner('cerrada', E.token).error), 'un capataz no');
+  igual(E.una().estado, 'abierta');
+  igual(E.poner('cerrada').ok, true);
+  igual(E.poner('cerrada').ok, true, 'repetirlo no da error');
+  let i = E.una();
+  igual([i.estado, i.cambios.length, i.cambios[0].quien, i.cambios[0].que], ['cerrada', 1, 'Oficina Prueba', 'Cerrada por la oficina']);
+  E.visita({ id, rev: 2 });
+  igual(E.una().estado, 'cerrada', 'corregir una visita de antes no la reabre');
+  E.poner('abierta');
+  i = E.una();
+  igual([i.estado, i.pendiente, i.cambios.length], ['abierta', 'Cambiar pieza', 2], 'reabierta');
+  igual(E.poner('otra').ok, false, 'estado que no existe');
+  igual(E.poner('cerrada', E.oficina, idInc(7)).ok, false, 'incidencia que no existe');
+});
+
+prueba('servidor: incidencia: los datos fijos solo cambian si se corrigen, y se anota quién', async () => {
+  const E = await servidorIncidencias();
+  E.visita();
+  E.visita({ n: 2, fecha: '2026-01-11', fijos: { estacion: 'Lista vieja' } });
+  igual(E.una().fijos.estacion, 'Estación X', 'un móvil con la lista vieja no los pisa');
+  E.visita({ n: 3, fecha: '2026-01-12', fijos: { estacion: 'Estación Y' }, incidencia: { corregida: true, lugar: 'Estación Y · S1' } });
+  const i = E.una();
+  igual([i.fijos.estacion, i.lugar, i.cambios.length, i.cambios[0].quien], ['Estación Y', 'Estación Y · S1', 1, 'Ana Prueba']);
+});
+
+prueba('servidor: incidencia: número repetido y dos visitas con el mismo nº salen en el resumen', async () => {
+  const E = await servidorIncidencias();
+  E.visita({ n: 1 });
+  E.visita({ n: 2, fecha: '2026-01-11' });
+  E.visita({ n: 2, fecha: '2026-01-11' }, { token: E.oficina });   // otro equipo, el mismo minuto
+  igual(E.una().visitas.length, 3, 'no se pierde ninguna');
+  E.visita({ inc: idInc(2) });
+  E.visita({ inc: idInc(3), numero: '9003' });
+  E.visita({ inc: idInc(4), numero: '9003', incidencia: { distinta: true } });   // el capataz ha dicho que es otra
+  E.visita({ inc: idInc(5), numero: '9005', estado: 'cerrada' });
+  E.s.resumenDiario();
+  const t = E.correos.at(-1).body;
+  cierto(/Incidencias abiertas: 4/.test(t), t);
+  cierto(/9001\/2026 · SUPER · Estación X · S1 · 3 visitas · \d+ días · Pendiente: Cambiar pieza/.test(t), t);
+  cierto(/visita 2 está dos veces/.test(t), t);
+  igual((t.match(/mismo nº que otra/g) || []).length, 1, t);
+  cierto(!t.includes('9005/2026'), 'la cerrada no sale');
+});
+
+prueba('servidor: incidencia: si falla el apunte, el correo sale una vez y se apunta después solo', async () => {
+  const E = await servidorIncidencias();
+  E.visita();
+  const h = E.hojas.VisitasIncidencia;
+  const bueno = h.appendRow;
+  h.appendRow = () => { throw new Error('hoja caída'); };
+  const p = E.sobre(datosVisita({ n: 2, fecha: '2026-01-11', estado: 'cerrada' }));
+  igual(E.post(p).ok, true, 'para el móvil está enviada');
+  igual(E.correos.length, 2);
+  igual(E.hojas.IncidenciasPendientes._d.length, 2, 'queda pendiente');
+  E.s.resumenDiario();
+  cierto(/Visitas sin apuntar: 1/.test(E.correos.at(-1).body), E.correos.at(-1).body);
+  h.appendRow = bueno;
+  const i = E.una();
+  igual([i.estado, i.visitas.length], ['cerrada', 2], 'se apunta al pedir la lista');
+  igual(E.hojas.IncidenciasPendientes._d.length, 1, 'ya no queda nada');
+  // El servidor se cortó tras el correo y antes de apuntar: el reintento del móvil lo apunta.
+  h._d.splice(2, 1);
+  const n = E.correos.length;
+  igual(E.post({ ...p, peticion: crypto.randomUUID() }).repetido, true);
+  igual([E.correos.length, E.una().visitas.length], [n, 2], 'sin otro correo');
+});
+
+prueba('servidor: incidencia: con el servidor ocupado, la visita queda pendiente y no se pierde', async () => {
+  const E = await servidorIncidencias();
+  const LS = E.g.LockService.getScriptLock;
+  let cortar = false;
+  E.g.alEnviarCorreo = () => { cortar = true; };
+  E.g.LockService.getScriptLock = () => { const l = LS(); return { ...l, tryLock: () => (cortar ? false : l.tryLock()) }; };
+  igual(E.visita().ok, true);
+  cortar = false;
+  igual(E.una().visitas.length, 1);
+});
+
+prueba('servidor: incidencia: no deja salir una visita mal formada', async () => {
+  const E = await servidorIncidencias();
+  const no = (o, que) => igual(E.visita(o).ok, false, que);
+  no({ numero: '' }, 'sin número');
+  no({ numero: '../9' }, 'número con ruta');
+  no({ inc: 'x' }, 'sin identificador');
+  no({ n: 0 }, 'visita 0');
+  no({ estado: 'quizá' }, 'estado');
+  no({ estado: 'abierta', pendiente: ' ' }, 'abierta sin pendiente');
+  no({ incidencia: { tipo: 'OTRO' } }, 'tipo');
+  no({ fecha: '10/01/2026' }, 'fecha');
+  no({ llegada: '25:00' }, 'hora');
+  igual(E.post(E.sobre({ ...datosVisita(), incidencia: null })).ok, false, 'visita sin incidencia');
+  igual(E.post(E.sobre({ ...datosVisita(), tipo: 'SUPER' })).ok, false, 'un parte en carpeta de incidencia');
+  no({ carpeta: '2026-01-10/Super/SUP-0001_Ana' }, 'incidencia en carpeta de parte');
+  for (const carpeta of ['Incidencias/2026/9001_1111', 'Incidencias/2026/../V1_2026-01-10_1545_abcd', 'Incidencias/2026/9001_1111/V1_2026-01-10_1545_abcd/x',
+    'Incidencias/2026/9001/V1_2026-01-10_1545_abcd']) no({ carpeta }, carpeta);
+  igual(E.correos.length, 0, 'no ha salido ningún correo');
+  igual(E.visita({ incidencia: { lugar: '=1+1' } }).ok, true);
+  igual(E.hojas.Incidencias._d.at(-1).filter((v) => /^[=+\-@]/.test(v)).length, 0, 'sin fórmulas en la hoja');
+});
+
+prueba('servidor: incidencia: la lista trae las abiertas y solo las cerradas de los últimos 30 días', async () => {
+  const E = await servidorIncidencias();
+  E.visita({ inc: idInc(1) });                                          // abierta y antigua: sale
+  E.visita({ inc: idInc(2), numero: '9002', estado: 'cerrada' });
+  E.visita({ inc: idInc(3), numero: '9003', estado: 'cerrada' });
+  const cab = E.hojas.Incidencias._d[0];
+  E.hojas.Incidencias._d.find((f) => f[0] === idInc(2))[cab.indexOf('Cambiada')] = '2025-01-01T10:00:00+01:00';
+  igual(E.lista().incidencias.map((i) => i.numero).sort(), ['9001', '9003']);
 });
 
 prueba('servidor: envía un parte sin tener bloqueado al resto', async () => {
@@ -3180,6 +3406,7 @@ async function pantalla(preparar, ...esperados) {
     busqueda: '', otroAbierto: false, errores: [], menu: false, eligeMaquina: false, fotoVista: null, procesando: '',
     envio: null, preguntaOtro: false, preguntaExtras: false, repetir: null, avisoCopia: '', nCompartidas: 0, compartidas: null,
     origenFoto: null, verCasos: false, buscaSios: '', plan: null, planUsados: new Set(), planUsadosDe: '', hojaPlan: false, avisoPlan: [],
+    incidencias: null, incidenciasAlDia: false, incSel: null, incCapa: null, incIntento: false, enviarSolo: null,
   });
   preparar(estado);
   render();
@@ -3649,6 +3876,7 @@ prueba('pantallas: PIN mal 5 veces bloquea, y ni fallar ni acertar borra los fal
   try {
     await db.kvSet('fallos', pendientes);
     await db.kvSet('intentosPin', null);
+    await db.kvSet(modelo.CLAVE_DONDE, null);   // otra prueba ha podido dejar un borrador abierto, y tras el PIN se vuelve a él
     for (let i = 0; i < 5; i++) igual(await probar('0000'), 'pin', `PIN malo ${i + 1}`);
     igual(await db.kvGet('fallos'), pendientes, 'los fallos siguen tras 5 PIN malos');
     cierto(((await db.kvGet('intentosPin')) || {}).hasta > Date.now(), 'a los 5 fallos queda bloqueado');
@@ -4366,6 +4594,7 @@ const ACCIONES_LIBRES = [
   'ver-foto', 'cerrar-foto', 'borrar-borrador', 'guardar-salir', 'cerrar-errores', 'reintentar-envio', 'enviar',
   'ver-pdf', 'corregir', 'origen-foto-volver', 'origen-foto-cerrar', 'origen-foto-hecho', 'abrir-casos', 'cerrar-casos',
   'cerrar-hoja-plan',
+  'inc-lista', 'inc-tipo', 'inc-anteriores', 'inc-cerrar-capa', 'inc-nueva', 'inc-ver', 'inc-continuar', 'inc-corregir', 'inc-oficina',
 ];
 
 prueba('eventos: cada botón está apuntado como «toca el parte» o «no lo toca»', async () => {
@@ -4413,7 +4642,7 @@ prueba('eventos: ningún botón ni campo cambia un parte enviado', async () => {
   f.contentWindow.confirm = () => true;
   const malos = [];
   const casos = [['INFRA', () => ej.parteInfra()], ['SUPER', () => ej.parteSuper()], ['maquinaria de vía', () => ej.parteMaqVia()],
-    ['locomotora', () => ej.parteLoco()], ['dresina', () => ej.parteLoco('dresina')], ['HERBICIDA', () => ej.parteHerbicida()]];
+    ['locomotora', () => ej.parteLoco()], ['dresina', () => ej.parteLoco('dresina')], ['HERBICIDA', () => ej.parteHerbicida()], ['INCIDENCIA', () => ej.hojaIncidencia()]];
   for (const [nombre, crear] of casos) {
     const p = { ...crear(), id: crypto.randomUUID(), estado: 'enviado', recibido: '2026-10-14T10:05:00+02:00' };
     for (const x of [...p.trabajos.flatMap((t) => t.fotos), ...(p.formato1 || [])]) await db.putFoto({ id: x.id, parteId: p.id, blob: await jpeg() });
@@ -4687,11 +4916,518 @@ prueba('la app carga sin errores', () => new Promise((res, rej) => {
   document.body.append(f);
 }));
 
+// ---------- incidencias en la app ----------
+
+const incMod = () => import('../js/incidencias.js');
+
+prueba('incidencias: la hoja completa se puede enviar y cada dato que falta se dice', async () => {
+  const inc = await incMod();
+  for (const tipo of ['INFRA', 'SUPER']) igual(inc.faltasIncidencia(ej.hojaIncidencia(tipo)), [], `${tipo} completa`);
+  const sin = (tipo, fn) => { const p = ej.hojaIncidencia(tipo); fn(p, p.incidencia, p.incidencia.fijos, p.visita); return inc.faltasIncidencia(p); };
+  const casos = [
+    ['INFRA', (p, i) => { i.numero = ' '; }, 'Nº de incidencia'],
+    ['INFRA', (p, i) => { i.numero = '30/01'; }, 'Nº de incidencia: solo cifras, letras y guiones'],
+    ['INFRA', (p, i) => { i.anio = '26'; }, 'Año (4 cifras)'],
+    ['INFRA', (p, i, f) => { f.avisa = 'otro'; f.avisaOtro = ''; }, 'Quién avisa'],
+    ['INFRA', (p, i, f) => { f.pkFin = ''; }, 'PK inicio y final'],
+    ['INFRA', (p, i, f) => { f.clases = { cerramiento: false }; }, 'Tipo de incidencia'],
+    ['INFRA', (p, i, f, v) => { v.puntos = [{ pk: '', via: '1', txt: 'x' }]; }, 'PK del punto 1'],
+    ['SUPER', (p, i, f) => { f.estacion = ''; }, 'Estación'],
+    ['SUPER', (p, i, f, v) => { f.clases = {}; v.causa = {}; v.otras = ''; }, 'Tipo de avería o causa'],
+    ['SUPER', (p, i, f, v) => { v.inicio = ''; }, 'Hora de inicio de la reparación'],
+    ['SUPER', (p, i, f, v) => { v.llegada = '25:00'; }, 'Hora de llegada'],
+    ['SUPER', (p) => { p.personal = []; }, 'Personas que intervienen'],
+    ['INFRA', (p) => { p.trabajos[0].fotos = p.trabajos[0].fotos.filter((x) => x.fase !== 'antes'); }, 'Foto de antes'],
+    ['INFRA', (p) => { p.trabajos[0].fotos.find((x) => x.fase === 'despues').fase = 'impsondeo'; }, 'Foto de después'],
+    ['INFRA', (p, i, f, v) => { v.estado = ''; }, 'Cerrada o sigue abierta'],
+    ['INFRA', (p, i, f, v) => { v.estado = 'abierta'; v.pendiente = ' '; }, 'Qué queda pendiente'],
+  ];
+  for (const [tipo, fn, falta] of casos) igual(sin(tipo, fn), [falta], falta);
+  igual(sin('SUPER', (p, i, f, v) => { f.clases = {}; v.causa = {}; v.sinAveria = true; }), [], 'sin avería no pide causa');
+});
+
+prueba('incidencias: minutos, días, nº de visita, revisión y número repetido', async () => {
+  const inc = await incMod();
+  igual([inc.minutos('22:45', '23:10'), inc.minutos('23:10', '00:50'), inc.minutos('', '10:00')], [25, 100, null]);
+  cierto(inc.duracion({ comunicacion: '22:45', llegada: '23:10', fin: '00:50' }).endsWith('(acaba al día siguiente)'));
+  const d = (fecha) => inc.diasAbierta({ fijos: { fecha } }, '2026-03-30');   // con un cambio de hora en medio
+  igual([d('2026-03-30'), d('2026-03-29'), d('2026-03-24'), d('2026-04-02')], ['abierta hoy', 'abierta desde ayer', 'abierta hace 6 días', 'abierta hoy']);
+  const hoja = { ...ej.hojaIncidencia(), estado: 'enviado' };
+  const lista = [{ id: hoja.incidencia.id, numero: '3001', anio: '2026', visitas: [{ id: hoja.visita.id, n: 1, rev: 3 }] }];
+  igual(inc.siguienteVisita(lista, [], hoja.incidencia.id), 2);
+  hoja.visita.n = 4;
+  igual(inc.siguienteVisita(lista, [hoja], hoja.incidencia.id), 5, 'cuenta la enviada desde este móvil que aún no está en la lista');
+  igual(inc.siguienteVisita(lista, [borrador(hoja)], hoja.incidencia.id), 2, 'un borrador no gasta número');
+  igual(inc.siguienteVisita([], [], 'otra'), 1);
+  igual(inc.siguienteRev(lista, [hoja], hoja.visita.id), 4, 'más que la del servidor y las del móvil');
+  igual(inc.mismoNumero(lista, { numero: ' 3001 ', anio: '2026', id: 'x' }).length, 1);
+  igual([inc.mismoNumero(lista, { numero: '3001', anio: '2025', id: 'x' }).length, inc.mismoNumero(lista, { numero: '', anio: '2026', id: 'x' }).length,
+    inc.mismoNumero(lista, { numero: '3001', anio: '2026', id: hoja.incidencia.id }).length], [0, 0, 0], 'otro año, sin número y ella misma');
+});
+
+prueba('incidencias: lo que se manda no lleva lo desmarcado y una corrección conserva su carpeta', async () => {
+  const inc = await incMod();
+  const p = ej.hojaIncidencia('INFRA');
+  p.incidencia.fijos.avisa = 'crc';
+  p.incidencia.fijos.avisaOtro = 'se escribió antes';
+  p.visita.pendiente = 'se escribió antes';
+  p.visita.banda = true;
+  p.visita.material.poste = { si: false, cant: '4' };
+  p.visita.material.tensor = { si: true, cant: '' };
+  const d = inc.datosIncidencia(p);
+  igual([d.incidencia.fijos.avisaOtro, d.visita.pendiente, d.visita.banda], ['', '', false], 'cerrada y CRC');
+  igual(d.visita.material, { colocada: '50x50', tensor: 'X' });
+  igual([d.visita.fotos, d.visita.impresos], [{ antes: 1, durante: 0, despues: 1 }, ['Sondeo']]);
+  cierto(!('estacion' in d.incidencia.fijos) && !('causa' in d.visita) && !('corregida' in d.incidencia), 'solo lo de INFRA');
+  p.incidencia.fijos.clases.cerramiento = false;
+  igual(inc.datosIncidencia(p).visita.material, {}, 'sin cerramiento no hay material');
+  const carpeta = inc.carpetaIncidencia(p);
+  cierto(/^Incidencias\/2026\/3001_[0-9a-f]{4}\/V1_2026-10-14_0831_[0-9a-f]{4}$/.test(carpeta), carpeta);
+  p.incidencia.carpeta = carpeta;
+  p.fecha = '2026-10-15';
+  p.visita.llegada = '09:00';
+  igual(inc.carpetaIncidencia(p), carpeta);
+  p.incidencia.editaFijos = true;
+  p.incidencia.fijosAntes = JSON.stringify(p.incidencia.fijos);
+  cierto(!('corregida' in inc.datosIncidencia(p).incidencia), 'abrir los datos sin cambiarlos no es corregir');
+  p.incidencia.fijos.tramo = 'OTRO';
+  igual(inc.datosIncidencia(p).incidencia.corregida, true);
+});
+
+/** Dibuja el PDF de una hoja y apunta qué se escribe, en qué página y si algo se sale por abajo. */
+async function dibujoIncidencia(p, leerFoto = async () => jpeg()) {
+  const J = window.jspdf.jsPDF;
+  const r = { textos: [], imagenes: 0, fuera: [], paginas: 0, orientacion: '' };
+  window.jspdf.jsPDF = function (o) {
+    r.orientacion = o.orientation;
+    const d = new J(o);
+    const { text, addImage, rect } = d;
+    const pag = () => d.getCurrentPageInfo().pageNumber;
+    d.text = (t, x, y, ...z) => {
+      const ls = [].concat(t).map(String);
+      const fin = y + ls.length * d.getFontSize() * 0.3528 * 1.18;
+      if (fin > 293 || x < 7 || x > 203) r.fuera.push(`texto «${ls[0]}» en ${x},${fin}`);
+      r.textos.push(...ls.map((s) => ({ s, pag: pag() })));
+      return text.call(d, t, x, y, ...z);
+    };
+    d.rect = (x, y, w, h, ...z) => { if (y + h > 285.5 || x + w > 202.5) r.fuera.push(`caja en ${x},${y} de ${w}x${h}`); return rect.call(d, x, y, w, h, ...z); };
+    d.addImage = (...a) => { r.imagenes++; if (a[3] + a[5] > 285) r.fuera.push('foto'); return addImage.apply(d, a); };
+    const output = d.output;
+    d.output = (...a) => { r.paginas = d.getNumberOfPages(); return output.apply(d, a); };
+    return d;
+  };
+  try { r.pdf = await generarPDF(p, ej.config, 'prueba', leerFoto); } finally { window.jspdf.jsPDF = J; }
+  r.texto = r.textos.map((x) => x.s).join('\n');
+  return r;
+}
+
+prueba('incidencias: PDF de INFRA y de SUPER: una hoja vertical con sus datos y las firmas vacías, y las fotos detrás', async () => {
+  const infraHoja = ej.hojaIncidencia('INFRA');
+  infraHoja.visita.puntos = [{ pk: '100+010', via: '1', txt: 'Se cose la malla' }];
+  const superHoja = ej.hojaIncidencia('SUPER');
+  Object.assign(superHoja.visita, { llegada: '23:10', inicio: '23:20', fin: '00:50', estado: 'abierta', pendiente: 'Cambiar la biela', banda: true, temp: '21', accionamientos: { 3: true } });
+  superHoja.rev = 2;
+  superHoja.rectificaA = { rev: 1 };
+  const casos = [
+    [infraHoja, ['PARTE DE INCIDENCIAS DE INFRA', '3001 / 2026', 'TRAMO-A', '100+000', 'Logística', '50x50', '100+010', 'Se cose la malla', 'Se repara el vallado',
+      'INCIDENCIA CERRADA', 'Encargado de Infraestructura', 'Jefe de Obra', 'Sin restricciones', '16 / 89 min', 'Ana Prueba']],
+    [superHoja, ['PARTE DE INCIDENCIAS DE SUPER', 'Estación prueba', 'S1 PRU 1', 'Mecánica', 'SIGUE ABIERTA · PASA A BANDA', 'Queda pendiente: Cambiar la biela',
+      'Revisión 2', 'Encargado de Desvíos', '15/10/2026', 'Número de accionamiento', 'Tirante de mando']],
+  ];
+  for (const [p, esperados] of casos) {
+    const r = await dibujoIncidencia(p);
+    igual(await r.pdf.slice(0, 5).text(), '%PDF-');
+    igual([r.orientacion, r.fuera], ['portrait', []], p.incidencia.tipo);
+    for (const t of esperados) cierto(r.texto.includes(t), `${p.incidencia.tipo}: falta «${t}»`);
+    cierto(!r.texto.includes('PROVISIONAL'), 'ya no es el provisional');
+    // Hoja, fotos (antes y después) y el impreso en su propia página para que se lea.
+    igual([r.paginas, r.imagenes], [3, 3], `${p.incidencia.tipo}: páginas y fotos`);
+    igual(r.textos.filter((x) => x.s.includes('Jefe de Obra')).map((x) => x.pag), [1], 'las firmas, en la primera hoja');
+    cierto(r.texto.includes('página 3 de 3'), 'pie');
+  }
+  igual((await dibujoIncidencia(infraHoja, null)).paginas, 1, 'sin las fotos en el móvil, solo la hoja');
+  // Con cualquier largo de texto, las firmas no se quedan solas en una hoja: debajo de las observaciones.
+  for (const tipo of ['INFRA', 'SUPER']) {
+    for (let n = 0; n < 60; n++) {
+      const p = ej.hojaIncidencia(tipo);
+      Object.assign(p.visita, { medidas: 'Se repara el vallado\n'.repeat(n + 1).trim(), obs: 'nota\n'.repeat(n % 5).trim(), ru: String(n), puntos: tipo === 'INFRA' && n % 3 === 0 ? [{ pk: '100+010', via: '1', txt: 'punto' }] : [] });
+      const r = await dibujoIncidencia(p, null);
+      const pag = (t) => r.textos.find((x) => x.s === t).pag;
+      igual([r.fuera, pag('Jefe de Obra') - pag('Observaciones')], [[], 0], `${tipo} con ${n + 1} líneas`);
+      if (n < 10) igual(r.paginas, 1, `${tipo} con ${n + 1} líneas cabe en una hoja`);
+    }
+  }
+});
+
+prueba('incidencias: PDF con textos largos, muchos puntos, mucha gente y muchas fotos: no se corta ni se pierde nada', async () => {
+  for (const tipo of ['INFRA', 'SUPER']) {
+    const p = ej.hojaIncidencia(tipo);
+    const palabras = (letra, n) => Array.from({ length: n }, (_, k) => `${letra}${k}z`);
+    const listas = { m: palabras('m', 1500), o: palabras('o', 700), q: palabras('q', 300), t: tipo === 'INFRA' ? palabras('t', 1200) : [] };
+    Object.assign(p.visita, { medidas: listas.m.join(' '), obs: listas.o.join(' '), estado: 'abierta', pendiente: listas.q.join(' ') });
+    if (tipo === 'INFRA') p.visita.puntos = [{ pk: '100+000', via: '1', txt: listas.t.join(' ') }, ...Array.from({ length: 60 }, (_, k) => ({ pk: `100+${100 + k}`, via: '1', txt: `punto${k}z` }))];
+    p.personal = Array.from({ length: 22 }, (_, k) => ({ ...p.personal[0], nombre: `Persona Prueba ${k}z` }));
+    p.trabajos[0].fotos = Array.from({ length: 13 }, (_, k) => ({ ...p.trabajos[0].fotos[0], id: `f${k}`, fase: k % 2 ? 'antes' : 'despues' }));
+    const r = await dibujoIncidencia(p);
+    igual(r.fuera, [], `${tipo}: nada se sale de la página`);
+    igual(r.imagenes, 13);
+    const salen = r.texto.split(/\s+/);
+    for (const l of Object.values(listas)) {
+      const letra = l[0] && l[0][0];
+      if (letra) igual(salen.filter((x) => new RegExp(`^${letra}\\d+z$`).test(x)), l, `${tipo}: texto entero, en orden y sin repetir`);
+    }
+    if (tipo === 'INFRA') for (let k = 0; k < 60; k++) cierto(salen.includes(`punto${k}z`), `punto ${k}`);
+    for (let k = 0; k < 22; k++) cierto(r.texto.includes(`Prueba ${k}z`), `persona ${k}`);
+    for (let k = 1; k <= r.paginas; k++) cierto(r.textos.some((x) => x.pag === k && x.s.includes('PARTE DE INCIDENCIAS')), `la página ${k} lleva la cabecera`);
+    igual(r.textos.filter((x) => x.s.includes('Jefe de Obra')).length, 1, 'una sola firma');
+  }
+});
+
+prueba('incidencias: el servidor admite los adjuntos de la app (INFRA y SUPER)', async () => {
+  const E = await servidorIncidencias();
+  const foto = await jpeg();
+  for (const tipo of ['INFRA', 'SUPER']) {
+    const p = ej.hojaIncidencia(tipo);
+    p.incidencia.numero = tipo === 'INFRA' ? '3001' : '3002';
+    const r = await prepararEnvio(p, ej.config, async () => foto, 'prueba');
+    const archivos = await archivosParaServidor(r);
+    const res = E.post(E.parte({ ref: p.ref, asunto: r.asunto, cuerpo: r.cuerpo, archivos }));
+    igual(res.ok, true, `${tipo}: ${res.error}`);
+    igual(JSON.parse(archivos[2].texto).fotos.map((x) => x.archivo), ['T1_antes_1.jpg', 'T1_despues_1.jpg', 'T1_impreso_1.jpg'], tipo);
+    const i = E.una(p.incidencia.id);
+    igual([i.numero, i.tipo, i.estado, i.visitas[0].n, i.visitas[0].mia], [p.incidencia.numero, tipo, 'cerrada', 1, true], tipo);
+  }
+  igual((await prepararEnvio(ej.hojaIncidencia(), ej.config, async () => foto, 'x')).asunto, 'PARTE LAV · INCIDENCIA 3001/2026 · visita 1 · CERRADA');
+});
+
+prueba('incidencias: lista guardada: se conserva sin cobertura, se borra si la cuenta ya no las ve y no se mezcla de sesión', async () => {
+  const { descargarIncidencias, CLAVE_INCIDENCIAS } = await incMod();
+  const antes = await db.kvGet(CLAVE_INCIDENCIAS);
+  const si = { incidencias: { visible: true } };
+  const perfil = { token: 't' };
+  const llega = async () => ({ oficina: false, incidencias: [{ id: 'a' }] });
+  try {
+    let r = await descargarIncidencias(si, perfil, { pedir: llega });
+    igual([r.alDia, r.lista.incidencias.length], [true, 1]);
+    r = await descargarIncidencias(si, perfil, { pedir: async () => { throw new Error('sin red'); } });
+    igual([r.alDia, r.lista.incidencias.length], [false, 1], 'sin cobertura');
+    r = await descargarIncidencias(si, perfil, { pedir: async () => ({ incidencias: [] }), vigente: () => false });
+    igual((await db.kvGet(CLAVE_INCIDENCIAS)).incidencias.length, 1, 'otra sesión: no se guarda');
+    r = await descargarIncidencias({}, perfil, { pedir: llega });
+    igual([r.lista, await db.kvGet(CLAVE_INCIDENCIAS)], [null, null], 'servidor antiguo o apagadas');
+  } finally {
+    await db.kvSet(CLAVE_INCIDENCIAS, antes ?? null);
+  }
+});
+
+prueba('incidencias: una hoja en borrador se completa al migrar, se vuelve a ella tras el PIN y admite fotos compartidas', async () => {
+  const p = borrador(ej.hojaIncidencia());
+  p.esquema = 6;
+  delete p.visita.banda;
+  delete p.incidencia.fijos.claseTxt;
+  const m = modelo.migrarParte(p);
+  igual([m.esquema, m.visita.banda, m.incidencia.fijos.claseTxt, m.visita.medidas], [modelo.ESQUEMA, false, '', 'Se repara el vallado']);
+  const otra = JSON.stringify(m);
+  igual(JSON.stringify(modelo.migrarParte({ ...m, esquema: 6 })), otra, 'repetible');
+  igual(modelo.volverA({ parteId: p.id, vista: 'incidencia', trabajoIdx: 0, hora: 1000 }, p, 2000), { vista: 'incidencia', trabajoIdx: 0 });
+  const { destinosFotos } = await import('../js/compartidas.js');
+  const [d] = destinosFotos([p]);
+  igual([d.ti, d.referencia, d.fases.map((f) => f[0])], [0, 'Incidencia 3001', ['antes', 'durante', 'despues', 'impsondeo', 'impdesvio', 'impcomprob', 'imptelefonema']]);
+  p.trabajos[0].referencia.codigo = '';
+  igual(destinosFotos([p])[0].referencia, 'Incidencia sin nº', 'sin número también se pueden poner fotos');
+});
+
+/** La app del marco contra el servidor simulado entero (Code.gs), con incidencias activadas. */
+async function conIncidencias(fn, { oficina = false } = {}) {
+  const { f, m, errores } = await appEnMarco();
+  const E = await servidorIncidencias();
+  if (oficina) E.ajuste('incidenciasOficina', 'ana@ejemplo.test');
+  const real = f.contentWindow.fetch;
+  const red = { hay: true, llamadas: [] };
+  f.contentWindow.fetch = async (url, op) => {
+    if (!String(url).startsWith(SERVIDOR_URL)) return real.call(f.contentWindow, url, op);
+    if (!red.hay) throw new TypeError('sin red');
+    const d = JSON.parse(op.body);
+    red.llamadas.push(d);
+    return respuesta(E.post(d));
+  };
+  const guardado = { perfil: await db.kvGet('perfil'), config: await db.kvGet('config'), incidencias: await db.kvGet('incidencias') };
+  const cola = await db.listarSalida();
+  for (const it of cola) await db.borrarSalida(it.id);
+  const mias = new Set((await db.listarPartes()).map((p) => p.id));
+  f.contentWindow.confirm = () => true;
+  const perfil = { ...perfilEjemplo(), token: E.token };
+  await db.kvSet('perfil', perfil);
+  try {
+    const config = { ...ej.config, incidencias: { activa: true, probador: false, visible: true, oficina } };
+    await pantalla((e) => { e.perfil = perfil; e.config = config; });
+    await fn({ E, m, f, red });
+    if (errores.length) throw new Error('errores en la app: ' + errores.splice(0).join(' | '));
+  } finally {
+    f.contentWindow.fetch = real;
+    m.estado.parte = null;
+    m.estado.vista = 'inicio';
+    await new Promise((r) => setTimeout(r, 700));   // que el guardado diferido no caiga sobre otra prueba
+    for (const it of await db.listarSalida()) await db.borrarSalida(it.id);
+    for (const p of await db.listarPartes()) if (p.tipo === 'INCIDENCIA' && !mias.has(p.id)) await descartarDelMovil(p.id);
+    for (const it of cola) await db.putSalida(it);
+    for (const [k, v] of Object.entries(guardado)) await db.kvSet(k, v ?? null);
+    Object.assign(m.estado, { incidencias: null, incCapa: null, incSel: null });
+  }
+}
+
+const campoInc = (que) => {
+  const el = marco.m.app.querySelector(que);
+  if (!el) throw new Error(`no está el campo «${que}» en «${marco.m.estado.vista}»`);
+  return el;
+};
+/** Escribe como un dedo: input y, al salir, change. */
+function escribe(que, valor) {
+  const el = campoInc(que);
+  el.value = valor;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+const marca = (ruta, valor) => campoInc(valor == null ? `[data-bind="${ruta}"]` : `[data-bind="${ruta}"][value="${valor}"]`).click();
+async function ponFoto(fase) {
+  const antes = marco.m.estado.parte.trabajos[0].fotos.length;
+  toca(`[data-action="foto"][data-fase="${fase}"][data-origen="camara"]`);
+  const dt = new DataTransfer();
+  dt.items.add(new File([await jpeg()], 'f.jpg', { type: 'image/jpeg' }));
+  const el = campoInc('#in-camara');
+  el.files = dt.files;
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  await esperar(() => marco.m.estado.parte.trabajos[0].fotos.length > antes && !marco.m.estado.procesando, `no entra la foto de ${fase}`);
+}
+function horasVisita(com, lleg, fin) {
+  escribe('[data-hora="visita.comunicacion"]', com);
+  escribe('[data-hora="visita.llegada"]', lleg);
+  escribe('[data-hora="visita.fin"]', fin);
+}
+function restoVisita(medidas, estado) {
+  escribe('[data-bind="visita.medidas"]', medidas);
+  marca('visita.queda', 'Sin restricciones');
+  marca('visita.solucion', 'Inspección visual');
+  marca('visita.vehiculo.coche');
+  marca('visita.estado', estado);
+}
+const enviada = () => esperar(() => marco.m.estado.vista === 'envio' && marco.m.estado.parte && marco.m.estado.parte.estado === 'enviado', 'la hoja no llega a la oficina');
+const enLista = (cond, que) => esperar(() => marco.m.estado.incidencias && cond(marco.m.estado.incidencias.incidencias), que);
+const textoApp = () => marco.m.app.textContent;
+
+prueba('recorrido incidencia: nueva sin número, fotos, número, abierta, continuar, corregir datos fijos y cerrar', async () => {
+  await conIncidencias(async ({ E, m, red }) => {
+    toca('[data-action="inc-lista"]');
+    await enLista((l) => l.length === 0, 'no baja la lista');
+    toca('[data-action="inc-tipo"]');
+    toca('[data-action="inc-nueva"][data-tipo="INFRA"]');
+    await esperar(() => m.estado.vista === 'incidencia', 'no abre la hoja');
+    cierto(!campoInc('#aviso-numero').hidden, 'avisa de que falta el nº');
+    await ponFoto('antes');
+    igual(m.estado.parte.trabajos[0].fotos[0].etiqueta, 'INCIDENCIA', 'sello sin número');
+    // Salir y volver: el borrador sale en la lista y en Inicio, sin número.
+    toca('[data-action="inc-lista"]');
+    await esperar(() => m.estado.vista === 'incidencias', 'no sale');
+    cierto(textoApp().includes('Falta el nº de incidencia'), 'borrador sin número en la lista');
+    toca('[data-action="ir-inicio"]');
+    await esperar(() => m.estado.vista === 'inicio', 'no va a Inicio');
+    const hoja1 = m.estado.lista.find((x) => x.tipo === 'INCIDENCIA').id;
+    cierto(textoApp().includes('Incidencias sin enviar') && textoApp().includes('1 sin enviar'), 'en su propio grupo de Inicio');
+    igual(m.app.querySelectorAll(`[data-action="abrir"][data-id="${hoja1}"]`).length, 1, 'y no otra vez en Borradores');
+    toca(`[data-action="abrir"][data-id="${hoja1}"]`);
+    await esperar(() => m.estado.vista === 'incidencia', 'no vuelve a la hoja');
+    // Datos fijos.
+    escribe('[data-bind="incidencia.numero"]', '3001');
+    marca('incidencia.fijos.avisa', 'crc');
+    escribe('[data-hora="incidencia.fijos.hora"]', '814');
+    igual(m.estado.parte.incidencia.fijos.hora, '08:14');
+    escribe('[data-bind="incidencia.fijos.tramo"]', 'TRAMO-A');
+    marca('incidencia.fijos.via', '1');
+    for (const k of ['pkInicio', 'pkFin']) {
+      escribe(`[data-pk="incidencia.fijos.${k}"][data-pk-parte="km"]`, '100');
+      escribe(`[data-pk="incidencia.fijos.${k}"][data-pk-parte="m"]`, '20');
+    }
+    marca('incidencia.fijos.clases.cerramiento');
+    marca('visita.material.colocada.si');
+    escribe('[data-bind="visita.material.colocada.cant"]', '50x50');
+    toca('[data-action="inc-punto"]');
+    escribe('[data-pk="visita.puntos.0.pk"][data-pk-parte="km"]', '100');
+    escribe('[data-pk="visita.puntos.0.pk"][data-pk-parte="m"]', '30');
+    // Enviar con cosas por poner: lo dice y no envía.
+    toca('[data-action="inc-enviar"]');
+    await esperar(() => textoApp().includes('Para enviar falta'), 'no dice qué falta');
+    cierto(textoApp().includes('Foto de después') && m.estado.parte.estado === 'borrador', 'sigue en borrador');
+    horasVisita('0815', '0831', '0940');
+    await esperar(() => campoInc('#duracion').textContent === 'Hasta llegar: 16 min · Trabajando: 69 min', 'no calcula los minutos');
+    restoVisita('Se cose la malla', 'abierta');
+    escribe('[data-bind="visita.pendiente"]', 'Falta un poste');
+    marca('visita.banda');
+    await ponFoto('despues');
+    await ponFoto('impsondeo');
+    await new Promise((r) => setTimeout(r, 20));
+    igual(campoInc('#btn-enviar-inc').textContent, 'Enviar');
+    toca('[data-action="inc-enviar"]');
+    await enviada();
+    igual(red.llamadas.filter((x) => x.accion === 'enviar').length, 1, 'un solo envío');
+    await enLista((l) => l.length === 1, 'la lista no se actualiza al enviar');
+    const id = m.estado.incidencias.incidencias[0].id;
+    let i = E.una(id);
+    igual([i.numero, i.estado, i.pendiente, i.banda, i.lugar], ['3001', 'abierta', 'Falta un poste', true, 'TRAMO-A · vía 1 · PK 100+020']);
+    igual([i.visitas[0].material, i.visitas[0].puntos], [{ colocada: '50x50' }, [{ pk: '100+030', via: '', txt: '' }]]);
+
+    // Continuar: datos fijos puestos, lo anterior solo para consultar.
+    toca('[data-action="inc-lista"]');
+    await esperar(() => m.estado.vista === 'incidencias', 'no vuelve a la lista');
+    toca(`[data-action="inc-ver"][data-id="${id}"]`);
+    await esperar(() => m.estado.vista === 'incidencia-ver', 'no abre la ficha');
+    toca('[data-action="inc-continuar"]');
+    toca('[data-action="inc-continuar"]');   // dos toques seguidos
+    await esperar(() => m.estado.vista === 'incidencia', 'no abre la segunda hoja');
+    await new Promise((r) => setTimeout(r, 100));
+    igual((await db.listarPartes()).filter((x) => x.tipo === 'INCIDENCIA' && x.estado === 'borrador' && x.incidencia.id === id).length, 1, 'una sola hoja');
+    const p2 = m.estado.parte;
+    igual([p2.visita.n, p2.incidencia.nueva, p2.incidencia.fijos.tramo, p2.visita.medidas, p2.trabajos[0].fotos.length], [2, false, 'TRAMO-A', '', 0]);
+    cierto(!m.app.querySelector('[data-bind="incidencia.numero"]') && textoApp().includes('Pendiente: Falta un poste'), 'datos fijos cerrados y pendiente a la vista');
+    toca('[data-action="inc-anteriores"]');
+    cierto(textoApp().includes('Se cose la malla'), 'lo que se hizo antes');
+    toca('.hoja [data-action="inc-cerrar-capa"]');
+    toca('[data-action="inc-editar-fijos"]');
+    escribe('[data-bind="incidencia.fijos.tramo"]', 'TRAMO-B');
+    horasVisita('1000', '1030', '1200');
+    // La fecha de la visita es la de hoy, como la primera, y llega más tarde: manda ella.
+    restoVisita('Se pone el poste', 'cerrada');
+    await ponFoto('antes');
+    await ponFoto('despues');
+    toca('[data-action="inc-enviar"]');
+    await enviada();
+    i = E.una(id);
+    igual([i.lugar.startsWith('TRAMO-B'), i.visitas.length, i.cambios.length], [true, 2, 1], 'datos corregidos y anotados');
+    igual(i.visitas.map((v) => v.n).sort(), [1, 2]);
+  });
+});
+
+prueba('recorrido incidencia: corregir una enviada, con la hoja en el móvil y sin ella', async () => {
+  await conIncidencias(async ({ E, m, f }) => {
+    const p = borrador(ej.hojaIncidencia('SUPER'));
+    for (const x of p.trabajos[0].fotos) await db.putFoto({ id: x.id, parteId: p.id, blob: await jpeg() });
+    await db.putParte(p);
+    m.estado.parte = await db.getParte(p.id);
+    await m.ir('incidencia');
+    toca('[data-action="inc-enviar"]');
+    await enviada();
+    const visita = p.visita.id;
+    const ver = async () => {
+      await m.ir('incidencias');
+      await enLista((l) => l.length === 1, 'no está en la lista');
+      m.estado.incSel = p.incidencia.id;
+      await m.ir('incidencia-ver');
+      toca('[data-action="inc-corregir"]');
+      await esperar(() => m.estado.vista === 'incidencia', 'no abre la corrección');
+    };
+    await ver();
+    igual([m.estado.parte.rev, m.estado.parte.visita.id, m.estado.parte.trabajos[0].fotos.length], [2, visita, 3], 'misma visita, con sus fotos');
+    escribe('[data-hora="visita.llegada"]', '0905');
+    escribe('[data-bind="visita.medidas"]', 'Texto corregido');
+    toca('[data-action="inc-enviar"]');
+    await enviada();
+    let i = E.una(p.incidencia.id);
+    igual([i.visitas.length, i.visitas[0].rev, i.visitas[0].medidas, /_0831_/.test(i.visitas[0].carpeta)], [1, 2, 'Texto corregido', true], 'revisión 2 en su carpeta');
+    // Otro móvil: aquí ya no está la hoja.
+    for (const x of await db.listarPartes()) if (x.tipo === 'INCIDENCIA' && x.visita.id === visita) await descartarDelMovil(x.id);
+    await ver();
+    const c = m.estado.parte;
+    igual([c.rev, c.visita.id, c.visita.medidas, c.visita.causa.mecanica, c.personal.map((x) => x.nombre), c.trabajos[0].fotos.length],
+      [3, visita, 'Texto corregido', true, ['Ana Prueba', 'Luis Ejemplo'], 0], 'datos del servidor, sin fotos');
+    await ponFoto('antes');
+    await ponFoto('despues');
+    toca('[data-action="inc-enviar"]');
+    await enviada();
+    i = E.una(p.incidencia.id);
+    igual([i.visitas.length, i.visitas[0].rev, /_0831_/.test(i.visitas[0].carpeta)], [1, 3, true]);
+    cierto(f, '');
+  });
+});
+
+prueba('recorrido incidencia: nº repetido (es la misma / es otra), oficina y envío sin cobertura', async () => {
+  await conIncidencias(async ({ E, m, red }) => {
+    E.visita({ inc: idInc(1), numero: '3001', visita: { personal: ['Luis Ejemplo'] }, incidencia: { tipo: 'INFRA' } });
+    const id = E.lista().incidencias[0].id;
+    const hoja = async () => {
+      const p = borrador(ej.hojaIncidencia('INFRA'));
+      p.incidencia.numero = '';
+      p.incidencia.anio = '2026';
+      for (const x of p.trabajos[0].fotos) await db.putFoto({ id: x.id, parteId: p.id, blob: await jpeg() });
+      await db.putParte(p);
+      m.estado.parte = await db.getParte(p.id);
+      await m.ir('incidencia');
+      escribe('[data-bind="incidencia.numero"]', '3001');
+      await esperar(() => m.estado.incCapa && m.estado.incCapa.c === 'repetida', 'no pregunta si es la misma');
+      return p;
+    };
+    await m.ir('incidencias');
+    await enLista((l) => l.length === 1, 'no baja la lista');
+    await hoja();
+    toca('[data-action="inc-es-misma"]');
+    await esperar(() => !m.estado.incCapa && m.estado.parte.visita.n === 2, 'no pasa a ser la visita 2');
+    igual([m.estado.parte.incidencia.id, m.estado.parte.visita.n, m.estado.parte.ref], [id, 2, 'INC-3001-V2'], 'pasa a ser la visita 2 de la que había');
+    await hoja();
+    toca('[data-action="inc-es-otra"]');
+    await esperar(() => !m.estado.incCapa, 'no se cierra la pregunta');
+    // Sin cobertura se queda en cola y sale después, una sola vez.
+    red.hay = false;
+    const otra = m.estado.parte.incidencia.id;
+    toca('[data-action="inc-enviar"]');
+    await esperar(() => m.estado.parte && m.estado.parte.estado === 'en-cola', 'no entra en la cola');
+    cierto(!m.app.querySelector('[data-action="enviar-gmail"]'), 'sin Gmail: el servidor no se enteraría');
+    await esperar(() => !textoApp().includes('Preparando…'), 'sigue preparando');
+    red.hay = true;
+    await new Promise((r) => setTimeout(r, 100));
+    await m.sincronizar({ lista: false });
+    await esperar(() => m.estado.parte && m.estado.parte.estado === 'enviado', 'no sale al volver la cobertura', 40000);
+    igual([E.una(otra).numero, E.una(otra).repetida, E.lista().incidencias.length], ['3001', false, 2], 'otra incidencia con el mismo número, sin aviso de repetida');
+    // La oficina cierra y reabre.
+    m.estado.incSel = id;
+    await m.ir('incidencias');
+    await enLista((l) => l.length === 2, 'faltan incidencias');
+    await m.ir('incidencia-ver');
+    toca('[data-action="inc-oficina"]');
+    await esperar(() => textoApp().includes('Reabrir incidencia'), 'no se cierra');
+    igual(E.una(id).estado, 'cerrada');
+    cierto(!m.app.querySelector('[data-action="inc-continuar"]'), 'cerrada: no se continúa');
+    toca('[data-action="inc-oficina"]');
+    await esperar(() => textoApp().includes('Cerrar incidencia'), 'no se reabre');
+    igual(E.una(id).estado, 'abierta');
+  }, { oficina: true });
+});
+
+prueba('incidencias: botón oculto si no toca, sin perder los borradores, y lo que escriben otros no se ejecuta', async () => {
+  const p = borrador(ej.hojaIncidencia());
+  await pantalla((e) => { e.perfil = perfilConToken(); e.lista = [p, ej.parteInfra()]; }, 'Incidencias sin enviar', '3001');
+  cierto(!marco.m.app.querySelector('[data-action="inc-lista"]'), 'el botón sale sin permiso');
+  const malo = '<img src=x onerror="window.pinchado=1">';
+  const lista = { descargada: '2026-01-01T07:40:00+01:00', oficina: false, incidencias: [{
+    id: 'x1', numero: malo, anio: '2026', tipo: 'INFRA', lugar: malo, fijos: { clases: {}, avisa: 'otro', avisaOtro: malo }, estado: 'abierta', pendiente: malo, banda: true,
+    creada: '2026-01-01', cambiada: '2026-01-01', cambios: [{ fecha: '2026-01-01', quien: malo, que: malo }],
+    visitas: [{ id: 'v1', n: 1, rev: 1, fecha: '2026-01-01', llegada: malo, medidas: malo, nombre: malo, recortada: true }] }] };
+  const conLista = (e) => { e.perfil = perfilConToken(); e.config = { ...ej.config, incidencias: { visible: true } }; e.incidencias = lista; e.incidenciasAlDia = false; };
+  await pantalla((e) => { conLista(e); e.vista = 'incidencias'; }, 'Lista guardada el 01/01/2026 a las 07:40', 'Abiertas (1)', 'Banda');
+  igual(marco.m.app.querySelectorAll('img').length, 0, 'lista');
+  await pantalla((e) => { conLista(e); e.vista = 'incidencia-ver'; e.incSel = 'x1'; }, 'Visitas (1)', 'Continuar');
+  igual(marco.m.app.querySelectorAll('img').length, 0, 'ficha');
+  cierto(!marco.m.app.querySelector('[data-action="inc-oficina"]') && !marco.m.app.querySelector('[data-action="inc-corregir"]'), 'ni oficina ni visita propia');
+  await pantalla((e) => { conLista(e); e.vista = 'inicio'; }, 'INCIDENCIAS', '1 abierta');
+});
+
 // ---------- ejecutar ----------
 
 async function ejecutar() {
   const salida = document.getElementById('resultado');
-  for (const { nombre, fn } of pruebas) {
+  // ?solo=texto: solo las pruebas que lo llevan en el nombre (para ir rápido al programar; publicar las pasa todas).
+  // ?parte=2/3: una de cada tres, para repartirlas entre varios navegadores a la vez.
+  const op = new URLSearchParams(location.search);
+  const solo = op.get('solo') || '';
+  const [parte, partes] = (op.get('parte') || '1/1').split('/').map(Number);
+  for (const { nombre, fn } of pruebas.filter((x, i) => x.nombre.includes(solo) && i % partes === parte - 1)) {
     const t0 = performance.now();
     try {
       await fn();
@@ -4706,7 +5442,7 @@ async function ejecutar() {
   salida.textContent += `\n\n${fallos ? `HAY ${fallos} FALLO(S)` : 'TODO CORRECTO'} · ${resultados.length} pruebas`;
   document.title = fallos ? 'FALLOS' : 'OK';
   // Para pruebas.ps1: el servidor local lo guarda en privado/herramientas/salida/.
-  await fetch('/__guardar?nombre=resultado-pruebas.json', { method: 'POST', body: JSON.stringify(resumen) }).catch(() => {});
+  await fetch(`/__guardar?nombre=resultado-pruebas${partes > 1 ? `-${parte}` : ''}.json`, { method: 'POST', body: JSON.stringify(resumen) }).catch(() => {});
 }
 
 window.addEventListener('load', ejecutar);

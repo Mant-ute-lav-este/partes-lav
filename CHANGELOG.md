@@ -2,6 +2,27 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.36.0 · 2026-12-22 (incidencias en la app, ocultas)
+- Botón **INCIDENCIAS** en Inicio, lista de abiertas y cerradas, ficha con las visitas y hoja INFRA/SUPER de cada visita. Solo sale si el servidor manda `config.incidencias.visible` (v30); con el servidor de ahora no aparece nada.
+- La hoja es un parte más del móvil (tipo `INCIDENCIA`): usa las mismas fotos, borradores, cola y copia. Se puede empezar sin número; para enviar hacen falta el número y una foto de antes y otra de después. «Enviar» la cierra y la manda de una vez, sin opción de Gmail.
+- Continuar otra visita, consultar lo anterior, corregir una visita propia, corregir los datos fijos, aviso de número repetido, y cerrar o reabrir (oficina).
+- Esquema de los partes del móvil a 7 (los demás tipos no cambian). Clave nueva en `kv`: `incidencias`.
+- PDF de la visita (`js/pdf-incidencia.js`): A4 vertical como la hoja de papel, INFRA y SUPER, con las dos firmas vacías. Detrás, las fotos (dos por fila) y cada impreso en una hoja entera. Lo largo sigue en otra hoja, con la cabecera repetida.
+- `pdf.js`: exporta sus funciones de dibujo y `nuevaPagina` admite una cabecera; los PDF de los partes no cambian.
+- El contrato del Datos_ (`pruebas/contrato-datos.json`, `docs/DATOS-PARTE.md`) incluye las incidencias; los demás tipos, igual.
+- Pruebas: `?solo=texto` y `?parte=1/3` en pruebas.html (`-Solo` y `-Parte` en pruebas.ps1).
+
+## Servidor v30 · 2026-12-22 (desplegado)
+- **Incidencias, lado del servidor.** Para los capataces no cambia nada: empieza apagado.
+- Una incidencia son varias visitas. Cada visita se manda con `enviar`, como un parte (mismo correo «PARTE LAV»), con los bloques `incidencia` y `visita` en su Datos_. El servidor guarda a qué incidencia pertenece y si está abierta o cerrada (hojas nuevas `Incidencias`, `VisitasIncidencia` e `IncidenciasPendientes`).
+- Manda lo último que pasó (cuenta la hora de fin de cada visita): una visita vieja que llega tarde, o que se corrige, no reabre lo que cerró una visita posterior o la oficina.
+- Si el correo sale pero no se puede apuntar la visita, queda en `IncidenciasPendientes` y se vuelve a probar al pedir la lista y con el resumen diario. El móvil nunca la reenvía por eso.
+- Acciones nuevas **`incidencias`** (abiertas y cerradas de los últimos 30 días, con sus visitas) y **`estadoIncidencia`** (cerrar y reabrir, solo oficina).
+- Carpeta nueva admitida: `Incidencias/2026/<nº>_<id>/V<n>_<fecha>_<hora>_<id>`. Las de los partes, igual que antes.
+- No se mandan al portal de la UTE de momento, ni cuentan como número de parte.
+- Resumen diario: abiertas con sus días y lo pendiente; avisa de números repetidos y de dos visitas con el mismo nº.
+- Ajustes nuevos **incidenciasActiva**, **incidenciasProbadores** e **incidenciasOficina**; `configurar()` los añade apagados. `config` trae `incidencias: { activa, probador, visible, oficina }`.
+
 ## 0.35.0 · 2026-12-15 (iPhone: aviso de Safari y vuelta al parte tras el PIN)
 - iPhone abierto en Safari (no desde el icono): aviso en bienvenida, PIN e Inicio para instalar la app, y no deja empezar partes nuevos (solo terminar y enviar los que haya). Safari guarda sus partes aparte del icono y el iPhone borra los datos de una web sin uso en 7 días; caso real: un capataz con partes repartidos entre Safari y el icono.
 - Si el móvil recarga la app con un borrador abierto (iPhone al volver de la cámara), tras el PIN se vuelve a ese parte y trabajo en vez de a Inicio (kv `dondeEstaba`, máx. 2 h; `volverA` en modelo.js).

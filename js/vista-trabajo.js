@@ -9,7 +9,7 @@ import {
 } from './plan.js';
 import { esc, uuid, isoLocal, toast, fmtFecha, normaliza, FORMATO1, MAX_FORMATO1, LADO_FORMATO1, LADO_HERBICIDA, CALIDAD_HERBICIDA } from './util.js';
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
-import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo } from './modelo.js';
+import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo, esImpreso } from './modelo.js';
 import { vCasoHer } from './vista-herbicida.js';
 import { app, estado, urls, ir, render, guardarYa, guardarPronto, motivosCfg, catalogo, equiposCfg } from './estado.js';
 import { cabeceraParte, campo, campoHora, campoPk, radio, casillasVias } from './campos.js';
@@ -160,6 +160,7 @@ export function etiquetaFoto(t) {
   const r = t.referencia || {};
   if (r.tipo === 'SIOS') return `SIOS ${r.codigo}`.trim();
   if (r.tipo === 'INCIDENCIA') return `INCIDENCIA ${r.codigo}`.trim();
+  if (r.tipo === 'VISITA') return `INCIDENCIA ${r.codigo}`.trim();   // sin número todavía: solo «INCIDENCIA»
   return (r.motivo || '').trim().toUpperCase() || 'SIN REFERENCIA';
 }
 
@@ -460,7 +461,7 @@ export async function anadirFotos(archivos, { fase, origen, formato = false, tra
       const etiqueta = formato ? FORMATO1.toUpperCase() : etiquetaFoto(t);
       const r = await procesarFoto(file, formato
         ? { origen, fase: 'formato', faseTxt: FORMATO1.toUpperCase(), etiqueta, ref: p.ref, ladoMax: LADO_FORMATO1, calidad: 0.85 }
-        : { origen, fase, etiqueta, ref: p.ref, ...(p.tipo === 'HERBICIDA' ? { ladoMax: LADO_HERBICIDA, calidad: CALIDAD_HERBICIDA } : {}) });
+        : { origen, fase, etiqueta, ref: p.tipo === 'INCIDENCIA' ? '' : p.ref, ...(esImpreso(fase) ? { ladoMax: LADO_FORMATO1, calidad: 0.85 } : {}), ...(p.tipo === 'HERBICIDA' ? { ladoMax: LADO_HERBICIDA, calidad: CALIDAD_HERBICIDA } : {}) });
       const id = uuid();
       await db.putFoto({ id, parteId: p.id, blob: r.blob });
       const meta = {

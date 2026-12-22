@@ -7,6 +7,7 @@
 
 import { generarPDF, textoReferencia, textoPlan, sinFechaOriginal } from './pdf.js';
 import { blobABase64, fmtFecha, fmtNum, isoLocal, slug, FORMATO1 } from './util.js';
+import { prepararIncidencia } from './envio-incidencia.js';
 import { calculosHerbicida, codigoSios, nuevaAveria } from './modelo.js';
 
 export function nombreBase(p) {
@@ -37,6 +38,7 @@ function textoHerbicida(p) {
 }
 
 export async function prepararEnvio(parte, config, leerFoto, versionApp) {
+  if (parte.tipo === 'INCIDENCIA') return prepararIncidencia(parte, config, leerFoto, versionApp);
   const base = nombreBase(parte);
   const sufijo = parte.rev > 1 ? `_v${parte.rev}` : '';
   const pdf = await generarPDF(parte, config, versionApp, leerFoto);

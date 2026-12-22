@@ -14,6 +14,7 @@
   --super: #1d4ed8;
   --maq: #4d7c0f;
   --her: #0f766e;
+  --inc: #6d28d9;
   --ok: #157a3a;
   --ok-fondo: #e3f5e9;
   --pendiente-fondo: #fff4d6;
@@ -41,6 +42,7 @@
     --super: #3b6fe8;
     --maq: #65a30d;
     --her: #0d9488;
+    --inc: #7c3aed;
     --ok: #4ade80;
     --ok-fondo: #12301d;
     --pendiente-fondo: #3a2c06;
@@ -64,6 +66,7 @@
   --super: #3b6fe8;
   --maq: #65a30d;
   --her: #0d9488;
+  --inc: #7c3aed;
   --ok: #4ade80;
   --ok-fondo: #12301d;
   --pendiente-fondo: #3a2c06;
@@ -352,3 +355,20 @@ input.mal { border-color: var(--peligro); outline: 2px solid color-mix(in srgb, 
 .operacion { border-top: 1px solid var(--borde); margin-top: 12px; padding-top: 4px; }
 .aviso-safari p { margin: 0 0 8px; font-weight: 500; }
 .aviso-safari p:last-child { margin-bottom: 0; }
+
+/* Incidencias (lista, ficha y hoja de la visita) */
+.btn-tipo.incidencia { background: var(--inc); grid-column: 1 / -1; min-height: 84px; }
+.btn-tipo.incidencia .tipo-grande { font-size: 1.5rem; }
+.barra.incidencia { background: var(--inc); }
+.barra-textos { flex: 1; min-width: 0; }
+.inc-anteriores { margin: 0 0 14px; }
+.inc-faltas { border-color: var(--peligro); }
+.texto-largo { white-space: pre-line; overflow-wrap: anywhere; }
+.segmentado.largo { display: grid; grid-template-columns: 1fr 1fr; }
+.segmentado.largo label { min-width: 0; }
+.segmentado.largo span { height: 100%; font-size: .95rem; overflow-wrap: anywhere; }
+.accion { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.accion input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+.accion span { display: grid; place-items: center; min-height: 44px; border: 1.5px solid var(--borde); border-radius: 10px; font-weight: 600; }
+.accion input:checked + span { background: var(--acento); border-color: var(--acento); color: #fff; }
+.accion input:focus-visible + span { outline: 3px solid var(--acento); }

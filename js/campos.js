@@ -25,6 +25,7 @@ export function cabeceraParte(volver, textoVolver, titulo) {
 }
 
 export function refParte(p) {
+  if (p.tipo === 'INCIDENCIA') return `Incidencia ${esc(p.incidencia.numero)} · visita ${p.visita.n}${p.rev > 1 ? ` rev. ${p.rev}` : ''}`;
   return `${p.tipo} · ${esc(p.ref)}${p.rev > 1 ? ` rev. ${p.rev}` : ''}`;
 }
 
@@ -143,6 +144,6 @@ export async function conEspera(texto, fn) {
     capa.remove();
     alReintentar(null);
     document.body.classList.toggle('sin-scroll',
-      Boolean(estado.menu || estado.fotoVista || estado.preguntaOtro || estado.preguntaExtras || estado.errores.length || estado.procesando));
+      Boolean(estado.menu || estado.incCapa || estado.fotoVista || estado.preguntaOtro || estado.preguntaExtras || estado.errores.length || estado.procesando));
   }
 }

@@ -3,7 +3,7 @@
 // fase van. La pantalla está en vista-compartidas.js.
 
 import * as db from './db.js';
-import { FASES, FASES_HER } from './modelo.js';
+import { FASES, FASES_HER, FASES_IMPRESO } from './modelo.js';
 import { isoLocal } from './util.js';
 
 export const CLAVE_COMPARTIDAS = 'compartidas';
@@ -124,6 +124,7 @@ export function referenciaDe(t) {
   if (r.tipo === 'SIOS') return String(r.codigo || '').trim() ? `SIOS ${r.codigo.trim()}` : '';
   if (r.tipo === 'INCIDENCIA') return String(r.codigo || '').trim() ? `Incidencia ${r.codigo.trim()}` : '';
   if (r.tipo === 'SIN_REF') return String(r.motivo || '').trim();
+  if (r.tipo === 'VISITA') return `Incidencia ${r.codigo || 'sin nº'}`;   // Adif puede dar el número después de las fotos
   return '';
 }
 
@@ -133,18 +134,19 @@ export function referenciaDe(t) {
  */
 export function fasesFoto(p, t) {
   if (p.tipo === 'HERBICIDA') return FASES_HER.slice();
+  if (p.tipo === 'INCIDENCIA') return [...FASES, ...FASES_IMPRESO];
   const f = FASES.slice();
   if (p.tipo === 'SUPER' && !t.sinVia) f.push(['telentrada', 'Telefonema de entrada'], ['telsalida', 'Telefonema de salida']);
   return f;
 }
 
 /**
- * Trabajos a los que se pueden mandar fotos: los de partes INFRA, SUPER y HERBICIDA en borrador
+ * Trabajos a los que se pueden mandar fotos: los de partes INFRA, SUPER, HERBICIDA e INCIDENCIA en borrador
  * (maquinaria no lleva fotos), del parte tocado más recientemente al más antiguo.
  */
 export function destinosFotos(partes) {
   return partes
-    .filter((p) => p.estado === 'borrador' && ['INFRA', 'SUPER', 'HERBICIDA'].includes(p.tipo) && !p.sinTrabajos)
+    .filter((p) => p.estado === 'borrador' && ['INFRA', 'SUPER', 'HERBICIDA', 'INCIDENCIA'].includes(p.tipo) && !p.sinTrabajos)
     .sort((a, b) => (b.modificado || '').localeCompare(a.modificado || ''))
     .flatMap((p) => (p.trabajos || []).map((t, ti) => ({
       parteId: p.id, trabajoId: t.id, ti, ref: p.ref, tipo: p.tipo, referencia: referenciaDe(t), fases: fasesFoto(p, t),

@@ -56,20 +56,7 @@ export function vParte() {
       ${bloqueSinTrabajos(p)}
     </section>
 
-    <section class="tarjeta">
-      <h2>Personal <span class="contador">${p.personal.length}</span></h2>
-      <ul class="lista-personas">
-        ${p.personal.map((x, i) => `
-        <li><div><strong>${esc(x.nombre)}</strong>${x.otro ? ' <span class="mini">añadido</span>' : ''}
-          <br><small>${esc([x.empresa, x.categoria, x.habilitacion].filter(Boolean).join(' · '))}</small></div>
-          <button class="btn-quitar" data-action="quitar-persona" data-i="${i}" aria-label="Quitar a ${esc(x.nombre)}">✕</button></li>`).join('')}
-      </ul>
-      <button class="btn secundario" data-action="copiar-personal">Copiar el personal del último parte</button>
-      <label class="campo"><span>Añadir de la lista</span>
-        <input type="search" id="buscar-persona" placeholder="Escribe un nombre o una empresa" autocomplete="off" value="${esc(estado.busqueda)}"></label>
-      <div id="resultados" class="resultados"></div>
-      ${estado.otroAbierto ? vOtroForm() : '<button class="btn secundario" data-action="abrir-otro">+ Añadir a alguien que no está en la lista</button>'}
-    </section>
+    ${seccionPersonal(p)}
 
     ${p.sinTrabajos ? `
     <section class="tarjeta">
@@ -116,6 +103,26 @@ function avisoPendientes(p) {
   const n = pendientesDelPlan(estado.plan, p, estado.planUsados).length;
   if (!n) return '';
   return `<div class="aviso">${n === 1 ? 'Tienes 1 trabajo planificado por añadir.' : `Tienes ${n} trabajos planificados por añadir.`}</div>`;
+}
+
+/** Personas del parte o de la hoja de incidencia. `extra` va debajo, en la misma tarjeta. */
+export function seccionPersonal(p, titulo = 'Personal', extra = '') {
+  return `
+    <section class="tarjeta">
+      <h2>${titulo} <span class="contador">${p.personal.length}</span></h2>
+      <ul class="lista-personas">
+        ${p.personal.map((x, i) => `
+        <li><div><strong>${esc(x.nombre)}</strong>${x.otro ? ' <span class="mini">añadido</span>' : ''}
+          <br><small>${esc([x.empresa, x.categoria, x.habilitacion].filter(Boolean).join(' · '))}</small></div>
+          <button class="btn-quitar" data-action="quitar-persona" data-i="${i}" aria-label="Quitar a ${esc(x.nombre)}">✕</button></li>`).join('')}
+      </ul>
+      <button class="btn secundario" data-action="copiar-personal">Copiar el personal del último parte</button>
+      <label class="campo"><span>Añadir de la lista</span>
+        <input type="search" id="buscar-persona" placeholder="Escribe un nombre o una empresa" autocomplete="off" value="${esc(estado.busqueda)}"></label>
+      <div id="resultados" class="resultados"></div>
+      ${estado.otroAbierto ? vOtroForm() : '<button class="btn secundario" data-action="abrir-otro">+ Añadir a alguien que no está en la lista</button>'}
+      ${extra}
+    </section>`;
 }
 
 /** Medidas antiincendios (INFRA, SUPER y HERBICIDA): casillas de la lista de la oficina y «Otras». */
@@ -219,7 +226,7 @@ export function pintarResultados() {
 export async function copiarPersonal() {
   const p = estado.parte;
   const previos = (await db.listarPartes())
-    .filter((x) => x.id !== p.id && x.personal && x.personal.length)
+    .filter((x) => x.id !== p.id && x.tipo !== 'INCIDENCIA' && x.personal && x.personal.length)
     .sort((a, b) => `${b.fecha}${b.modificado}`.localeCompare(`${a.fecha}${a.modificado}`));
   if (!previos.length) return toast('No hay partes anteriores de los que copiar');
   const ya = new Set(p.personal.map((x) => normaliza(x.nombre)));
@@ -251,7 +258,7 @@ export async function anadirOtro() {
 // ---------- Cierre y borrado del parte ----------
 
 /** Si el correo del parte pesaría demasiado, el texto del aviso; si cabe (o no se puede medir), null. */
-async function avisoPeso(p) {
+export async function avisoPeso(p) {
   try {
     const ids = [...(p.trabajos || []).flatMap((t) => t.fotos || []), ...(p.formato1 || [])].map((f) => f.id);
     const bytes = [];
@@ -315,5 +322,5 @@ export async function borrarParte(id = estado.parte && estado.parte.id) {
   for (const f of await db.fotosDeParte(id)) await db.borrarFoto(f.id);
   await db.borrarParte(id);
   estado.parte = null;
-  ir('inicio');
+  ir(guardado && guardado.tipo === 'INCIDENCIA' && estado.vista !== 'inicio' ? 'incidencias' : 'inicio');
 }

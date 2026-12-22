@@ -24,6 +24,7 @@
 //          SUPER. Todos los fósiles de arriba son anteriores: se les quita y migrarParte lo pone.
 //   0.32.0 esquema 5: averia { si, fecha, motivo } en los partes de MAQUINARIA («Máquina averiada»).
 //   0.33.0 esquema 6: averia.hora y averia.lugar.
+//   (sin publicar) esquema 7: llegan las hojas de INCIDENCIA. Los demás tipos no cambian, así que no hay fósil nuevo.
 // Antes de la 0.5.0 (2026-10-02, un solo día de pruebas) no hay partes guardados que importen.
 // Las fotos tienen la misma forma desde la primera versión.
 

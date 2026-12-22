@@ -18,6 +18,8 @@ import { vParte, pintarResultados } from './vista-parte.js';
 import { vTrabajo, cargarMiniaturas, liberarFotos } from './vista-trabajo.js';
 import { pintarCasos } from './vista-herbicida.js';
 import { vEnvio, prepararEnvioActual } from './vista-envio.js';
+import { vIncidencias, vIncidenciaVer, actualizarIncidencias } from './vista-incidencias.js';
+import { vIncidencia } from './vista-incidencia.js';
 import { leerCompartidas } from './compartidas.js';
 import { abrirCompartidas, cerrarCompartidas, avisarDescartadas } from './vista-compartidas.js';
 
@@ -56,6 +58,12 @@ export const estado = {
   planUsados: new Set(), // ids del plan ya puestos en otros partes del mismo día (se calcula al abrir el parte)
   planUsadosDe: '',      // parte, fecha y plan para los que se calculó planUsados
   hojaPlan: false,       // hoja «Añadir trabajo» con lo planificado que queda
+  incidencias: null,     // lista guardada de incidencias (kv «incidencias», js/incidencias.js)
+  incidenciasAlDia: false, // la lista se ha bajado en este rato (no es solo la guardada)
+  incSel: null,          // incidencia abierta en su ficha
+  incCapa: null,         // hoja encima de las pantallas de incidencias: { c: 'tipo' | 'anteriores' | 'repetida', id }
+  incIntento: false,     // ya se ha pulsado Enviar: se enseña la lista de lo que falta
+  enviarSolo: null,      // id de la hoja que se manda sola en cuanto esté preparada
   avisoPlan: [],         // avisos al rellenar un trabajo desde el plan (salen arriba de su ficha)
 };
 export const urls = new Map();   // id de foto → URL para las miniaturas
@@ -110,6 +118,7 @@ export async function sincronizar({ avisar = false, lista = true } = {}) {
       .then(async () => { estado.plan = (await db.kvGet(CLAVE_PLAN)) || null; })
       .catch(() => {});
   }
+  actualizarIncidencias().catch(() => {});   // tras la cola: la lista ya trae lo que acaba de salir
   if (r.enviados) toast(r.enviados === 1 ? 'Parte recibido en la oficina ✓' : `${r.enviados} partes recibidos en la oficina ✓`, 4000);
   refrescarVista();
   return listaOk;
@@ -136,7 +145,7 @@ export async function cargarConfigServidor() {
 
 /** Vuelve a pintar inicio o envío con los datos guardados (p. ej. tras un envío en segundo plano). */
 export async function refrescarVista() {
-  if (estado.vista === 'inicio') {
+  if (['inicio', 'incidencias', 'incidencia-ver'].includes(estado.vista)) {
     estado.lista = await db.listarPartes();
     render();
   } else if (estado.vista === 'envio' && estado.parte) {
@@ -152,9 +161,12 @@ export function registrarSync() {
     .catch(() => {});
 }
 
+/** Pantallas en las que se rellena un borrador: al salir se guarda y no se recarga la app encima. */
+export const rellenando = (vista = estado.vista) => ['parte', 'trabajo', 'incidencia'].includes(vista);
+
 export async function ir(vista) {
-  if (estado.parte && (estado.vista === 'parte' || estado.vista === 'trabajo')) await guardarYa();
-  if (vista === 'inicio') {
+  if (estado.parte && rellenando()) await guardarYa();
+  if (vista === 'inicio' || vista === 'incidencias' || vista === 'incidencia-ver') {
     estado.parte = null;
     estado.envio = null;
     estado.avisoCopia = '';
@@ -176,6 +188,9 @@ export async function ir(vista) {
   } else {
     estado.planUsadosDe = '';
   }
+  if (vista === 'incidencia') estado.trabajoIdx = 0;   // sus fotos van en trabajos[0]
+  estado.incCapa = null;
+  estado.incIntento = false;
   if (vista !== 'trabajo') estado.avisoPlan = [];
   estado.hojaPlan = false;
   if (estado.compartidas) cerrarCompartidas(false);
@@ -198,6 +213,7 @@ export async function ir(vista) {
   render();
   window.scrollTo(0, 0);
   if (vista === 'envio') prepararEnvioActual();
+  if (vista === 'incidencias') actualizarIncidencias().catch(() => {});
   apuntarDonde(vista);
 }
 
@@ -205,7 +221,7 @@ export async function ir(vista) {
 function apuntarDonde(vista) {
   if (vista === 'pin') return;
   const p = estado.parte;
-  const donde = p && p.estado === 'borrador' && (vista === 'parte' || vista === 'trabajo')
+  const donde = p && p.estado === 'borrador' && rellenando(vista)
     ? { parteId: p.id, vista, trabajoIdx: vista === 'trabajo' ? estado.trabajoIdx : null, hora: Date.now() } : null;
   db.kvSet(CLAVE_DONDE, donde).catch(() => {});
 }
@@ -216,13 +232,14 @@ export function render() {
     'reg-pin': vRegPin, login: vLogin, 'rec-email': vRecEmail, 'rec-pin': vRecPin,
     'setup-datos': vSetupDatos, 'setup-capataz': vSetupCapataz, 'setup-pin': vSetupPin, pin: vPin,
     inicio: vInicio, parte: vParte, trabajo: vTrabajo, envio: vEnvio,
+    incidencias: vIncidencias, 'incidencia-ver': vIncidenciaVer, incidencia: vIncidencia,
   };
   const y = window.scrollY;
   app.innerHTML = (vistas[estado.vista] || (() => '<p class="cargando">Cargando…</p>'))() +
     (estado.procesando ? `<div class="capa centro"><div class="hoja pequena"><div class="girando"></div><p>${esc(estado.procesando)}</p></div></div>` : '');
   window.scrollTo(0, y);
   document.body.classList.toggle('sin-scroll',
-    Boolean(estado.menu || estado.eligeMaquina || estado.repetir || estado.compartidas || estado.origenFoto || estado.fotoVista || estado.preguntaOtro || estado.preguntaExtras || estado.hojaPlan || estado.errores.length || estado.procesando));
+    Boolean(estado.menu || estado.incCapa || estado.eligeMaquina || estado.repetir || estado.compartidas || estado.origenFoto || estado.fotoVista || estado.preguntaOtro || estado.preguntaExtras || estado.hojaPlan || estado.errores.length || estado.procesando));
   pintarResultados();
   pintarCasos();
   cargarMiniaturas();

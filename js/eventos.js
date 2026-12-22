@@ -8,7 +8,7 @@ import { setPath, toast, MAX_FORMATO1 } from './util.js';
 import { nombrePuesto, unirVias, errorPinNuevo } from './validaciones.js';
 import {
   nuevaMaquinaVia, nuevoTajo, nuevoRealizado, persona, EQUIPOS, textoMedidas, nuevaOcupacion, nuevoProducto, MAX_PRODUCTOS, aplicarCasoLista, quitarDatosLista, codigoSios,
-  nuevoCaso,
+  nuevoCaso, vistaDeParte,
 } from './modelo.js';
 import { herbicidaCfg, pintarCasos, pintarCalculosHer } from './vista-herbicida.js';
 import {
@@ -39,6 +39,10 @@ import {
 import {
   enviarServidor, procesarYMostrar, enviarPorGmail, enviar, corregir, prepararEnvioActual, descartarParte,
 } from './vista-envio.js';
+import { nuevaIncidencia, continuarIncidencia, corregirVisita, cambiarEstado } from './vista-incidencias.js';
+import {
+  alCambiarHoja, cambioDeNumero, esLaMisma, esOtra, editarFijos, anadirPunto, quitarPunto, enviarIncidencia,
+} from './vista-incidencia.js';
 
 // ---------- Solo se toca un borrador ----------
 // Un parte cerrado, en cola o enviado ya no se cambia (solo se corrige con una revisión nueva).
@@ -55,6 +59,7 @@ export const ACCIONES_BORRADOR = new Set([
   'borrar-parte', 'cerrar-parte', 'origen-foto-movil', 'origen-foto-whatsapp',
   'nueva-ocupacion', 'quitar-ocupacion', 'elegir-caso', 'nuevo-producto', 'quitar-producto',
   'anadir-caso', 'anadir-caso-mano', 'plan-anadir', 'plan-blanco', 'plan-no-hecho',
+  'inc-editar-fijos', 'inc-es-misma', 'inc-es-otra', 'inc-punto', 'inc-quitar-punto', 'inc-enviar',
 ]);
 
 const esBorrador = () => Boolean(estado.parte && estado.parte.estado === 'borrador');
@@ -89,6 +94,7 @@ export function onInput(e) {
   }
   // Todo lo demás que se escribe es un campo del parte.
   if (!esBorrador()) return;
+  setTimeout(alCambiarHoja);   // INCIDENCIA: cuánto falta para enviar, minutos… después de guardar el dato
   // HERBICIDA: nº de SIOS con propuestas de la lista de la campaña (sin repintar, para no perder el teclado).
   if (el.id === 'buscar-caso') {
     aplicarBind(el);
@@ -141,6 +147,7 @@ export async function onChange(e) {
     if (el.files) el.value = '';
     return;
   }
+  setTimeout(alCambiarHoja);
   if (el.id === 'in-camara' || el.id === 'in-galeria') {
     const files = [...el.files];
     el.value = '';
@@ -310,6 +317,7 @@ export async function onChange(e) {
   }
   if (!el.matches('[data-bind]')) return;
   aplicarBind(el);
+  if (el.dataset.bind === 'incidencia.numero' || el.dataset.bind === 'incidencia.anio') { cambioDeNumero(); return; }
   // «Máquina averiada»: la fecha sale puesta con la del parte (se puede cambiar).
   if (el.dataset.bind === 'averia.si' && el.checked && estado.parte.averia && !estado.parte.averia.fecha) estado.parte.averia.fecha = estado.parte.fecha;
   // Al contestar «Sí», aparece directamente la primera fila para elegir.
@@ -584,7 +592,7 @@ export async function onClick(e) {
     case 'quitar-vagon': p.vagones.splice(i, 1); guardarPronto(); render(); break;
     case 'abrir': {
       estado.parte = await db.getParte(el.dataset.id);
-      if (estado.parte) ir(estado.parte.estado === 'borrador' ? 'parte' : 'envio');
+      if (estado.parte) ir(estado.parte.estado === 'borrador' ? vistaDeParte(estado.parte) : 'envio');
       break;
     }
     case 'quitar-persona': p.personal.splice(i, 1); guardarPronto(); render(); break;
@@ -718,6 +726,21 @@ export async function onClick(e) {
       break;
     }
     case 'corregir': corregir(); break;
+    case 'inc-lista': ir('incidencias'); break;
+    case 'inc-tipo': estado.incCapa = { c: 'tipo' }; render(); break;
+    case 'inc-anteriores': estado.incCapa = { c: 'anteriores' }; render(); break;
+    case 'inc-cerrar-capa': estado.incCapa = null; render(); break;
+    case 'inc-nueva': if (estado.incCapa) nuevaIncidencia(el.dataset.tipo); break;
+    case 'inc-ver': estado.incSel = el.dataset.id; ir('incidencia-ver'); break;
+    case 'inc-continuar': continuarIncidencia(el.dataset.id); break;
+    case 'inc-corregir': corregirVisita(el.dataset.id, el.dataset.visita); break;
+    case 'inc-oficina': cambiarEstado(el.dataset.id); break;
+    case 'inc-editar-fijos': editarFijos(); break;
+    case 'inc-es-misma': esLaMisma(el.dataset.id); break;
+    case 'inc-es-otra': esOtra(); break;
+    case 'inc-punto': anadirPunto(); break;
+    case 'inc-quitar-punto': quitarPunto(i); break;
+    case 'inc-enviar': enviarIncidencia(); break;
     default: break;
   }
 }

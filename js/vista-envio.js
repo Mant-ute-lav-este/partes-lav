@@ -5,7 +5,9 @@ import * as db from './db.js';
 import { prepararEnvioQueQuepa, compartir, archivosParaServidor } from './envio.js';
 import { reducirFoto } from './fotos.js';
 import { generarPDF } from './pdf.js';
-import { quitarFotosQueFaltan, colaAtascada, HORAS_EMERGENCIA, migrarParte } from './modelo.js';
+import { quitarFotosQueFaltan, colaAtascada, HORAS_EMERGENCIA, migrarParte, vistaDeParte } from './modelo.js';
+import { carpetaIncidencia, deLista, ponerAlDia, siguienteRev } from './incidencias.js';
+import { actualizarIncidencias, incidenciaPorId, listaIncidencias } from './vista-incidencias.js';
 import { procesarSalida, descartarDelMovil, rechazadoPorPeso, rehacerEntradaPesada } from './salida.js';
 import { esc, uuid, isoLocal, fmtFecha, fmtFechaHora, toast, FORMATO1 } from './util.js';
 import { estado, ir, render, guardarYa, registrarSync } from './estado.js';
@@ -20,20 +22,23 @@ export function vEnvio() {
   return vEnvioGmail();
 }
 
+const esHoja = (p) => p.tipo === 'INCIDENCIA';
+const cabecera = (p) => (esHoja(p) ? cabeceraParte('inc-lista', 'Incidencias', refParte(p)) : cabeceraParte('ir-inicio', 'Inicio', refParte(p)));
+
 export function resumenEnvio(p) {
   const envios = (p.envios || []).map((x) => (typeof x === 'string' ? fmtFechaHora(x) : fmtFechaHora(x.recibido || x.fecha)));
   return `
-      <p>Jornada del ${fmtFecha(p.fecha)}${p.nocturna ? ' (nocturna)' : ''} · ${textoCuenta(p)} · ${p.personal.length} persona(s)${(p.formato1 || []).length ? ` · ${esc(FORMATO1.toLowerCase())}: ${p.formato1.length} foto(s)` : ''}</p>
+      <p>${esHoja(p) ? 'Visita' : 'Jornada'} del ${fmtFecha(p.fecha)}${p.nocturna ? ' (nocturna)' : ''} · ${textoCuenta(p)} · ${p.personal.length} persona(s)${(p.formato1 || []).length ? ` · ${esc(FORMATO1.toLowerCase())}: ${p.formato1.length} foto(s)` : ''}</p>
       <p><small>Cerrado en el móvil: ${fmtFechaHora(p.cierre)}${envios.length ? `<br>Envíos: ${envios.join(', ')}` : ''}</small></p>
       ${p.fotosBorradas ? `<p class="nota">Las fotos se borraron de este móvil el ${fmtFechaHora(p.fotosBorradas)} para dejar sitio (la oficina las tiene). El PDF sale sin el anexo de fotos.</p>` : ''}`;
 }
 
-export function seccionCorregir() {
+export function seccionCorregir(p = estado.parte) {
   return `
     <section class="tarjeta">
       <h2>¿Hay algo mal?</h2>
       <p class="nota">Puedes corregirlo: se crea una copia para editar y, al enviarla, la oficina guarda las dos versiones.</p>
-      <button class="btn secundario" data-action="corregir">Corregir el parte</button>
+      <button class="btn secundario" data-action="corregir">Corregir ${esHoja(p) ? 'la visita' : 'el parte'}</button>
     </section>`;
 }
 
@@ -50,7 +55,7 @@ export function vEnvioServidor() {
       ${resumenEnvio(p)}
     </section>`;
   } else if (p.estado === 'en-cola') {
-    const atascado = colaAtascada(p);
+    const atascado = colaAtascada(p) && !esHoja(p);   // por Gmail, el servidor no se enteraría de la visita
     tarjeta = `
     <section class="tarjeta pendiente">
       <h2>${p.errorEnvio ? 'No se ha podido enviar' : 'Enviando…'}</h2>
@@ -71,12 +76,12 @@ export function vEnvioServidor() {
     </section>`;
   }
   return `
-  ${cabeceraParte('ir-inicio', 'Inicio', refParte(p))}
+  ${cabecera(p)}
   <main class="contenido">
     ${tarjeta}
     <section class="tarjeta">
       <button class="btn secundario" data-action="ver-pdf" ${e.listo ? '' : 'disabled'}>Ver el PDF</button>
-      ${p.estado !== 'enviado' && !colaAtascada(p) ? `<button class="btn enlace" data-action="enviar-gmail" ${e.listo ? '' : 'disabled'}>¿No funciona el envío? Mandarlo por Gmail</button>` : ''}
+      ${p.estado !== 'enviado' && !esHoja(p) && !colaAtascada(p) ? `<button class="btn enlace" data-action="enviar-gmail" ${e.listo ? '' : 'disabled'}>¿No funciona el envío? Mandarlo por Gmail</button>` : ''}
     </section>
     ${seccionCorregir()}
     ${p.estado !== 'enviado' ? seccionDescartar() : ''}
@@ -131,6 +136,7 @@ export async function procesarYMostrar(parteId) {
     if (p.estado === 'enviado') toast('Recibido en la oficina ✓', 4000);
     else if (p.errorEnvio) toast(`No se ha podido enviar: ${p.errorEnvio}`, 6000);
     else toast('Sin cobertura: se enviará solo en cuanto vuelva.', 5000);
+    if (esHoja(p) && p.estado === 'enviado') actualizarIncidencias().catch(() => {});
   }
 }
 
@@ -193,9 +199,12 @@ export async function prepararEnvioActual() {
     if (estado.parte !== p) return;
     estado.envio = { listo: true, ...r };
     if (await rehacerColaPesada(p, estado.envio)) return;
+    // Una hoja de incidencia sale sola: «Enviar» ya se ha pulsado en ella. Sin pintar antes el botón, no hay dos envíos.
+    if (estado.enviarSolo === p.id && p.estado === 'cerrado') { estado.enviarSolo = null; await enviarServidor(); return; }
   } catch (e) {
     console.error(e);
     if (estado.parte !== p) return;
+    estado.enviarSolo = null;
     estado.envio = { listo: false, error: e.message };
   }
   if (estado.vista === 'envio') render();
@@ -248,6 +257,10 @@ export async function enviar() {
 export async function corregir() {
   const p = estado.parte;
   if (!confirm('Se creará una copia para corregir. El parte ya cerrado no se borra. ¿Seguir?')) return;
+  const partes = esHoja(p) ? await db.listarPartes() : [];
+  // Una sola corrección a la vez de cada visita: si hay una empezada, se sigue con ella.
+  const empezada = partes.find((x) => esHoja(x) && x.estado === 'borrador' && x.visita.id === p.visita.id);
+  if (empezada) { estado.parte = empezada; await ir('incidencia'); return; }
   const nuevo = structuredClone(p);
   Object.assign(nuevo, {
     id: uuid(), rev: p.rev + 1, rectificaA: { id: p.id, rev: p.rev, cierre: p.cierre },
@@ -257,6 +270,15 @@ export async function corregir() {
   delete nuevo.errorEnvio;
   delete nuevo.enCola;
   delete nuevo.porGmail;
+  if (esHoja(nuevo)) {
+    // Misma visita y misma carpeta; los datos fijos, los de ahora (otro ha podido corregirlos).
+    const inc = incidenciaPorId(p.incidencia.id);
+    nuevo.rev = Math.max(nuevo.rev, siguienteRev(listaIncidencias(), partes, p.visita.id));
+    // Si la primera no llegó a la oficina, todavía se puede cambiar todo (también el número).
+    const nueva = Boolean(p.incidencia.nueva && p.estado !== 'enviado' && !inc);
+    nuevo.incidencia = { ...p.incidencia, ...(inc ? deLista(inc) : {}), nueva, editaFijos: false, fijosAntes: '', carpeta: nueva ? '' : carpetaIncidencia(p) };
+    ponerAlDia(nuevo);
+  }
   // La revisión es un borrador: si el original es de una versión antigua, se pone al día.
   migrarParte(nuevo);
   // Las fotos que sigan en el móvil se copian; las borradas por antiguas se quitan del parte nuevo
@@ -276,7 +298,7 @@ export async function corregir() {
   delete nuevo.fotosBorradas;
   estado.parte = nuevo;
   await guardarYa();
-  ir('parte');
+  ir(vistaDeParte(nuevo));
   const avisos = [
     ...(quitadas > drpQuitados ? [`Las fotos de este parte ya no estaban en el móvil (${quitadas - drpQuitados}). Haz o elige fotos nuevas.`] : []),
     ...(drpQuitados ? [`Los registros DRP ya no estaban en el móvil (${drpQuitados}). Vuelve a añadirlos si hacen falta.`] : []),

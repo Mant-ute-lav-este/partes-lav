@@ -5,7 +5,8 @@
 const LADO_MAX = 1600;     // píxeles del lado largo
 const CALIDAD = 0.82;      // JPEG
 
-export const FASES = { antes: 'ANTES', durante: 'DURANTE', despues: 'DESPUÉS', telentrada: 'TELEFONEMA ENTRADA', telsalida: 'TELEFONEMA SALIDA' };
+export const FASES = { antes: 'ANTES', durante: 'DURANTE', despues: 'DESPUÉS', telentrada: 'TELEFONEMA ENTRADA', telsalida: 'TELEFONEMA SALIDA',
+  impsondeo: 'SONDEO', impdesvio: 'INSPECCIÓN DE DESVÍO', impcomprob: 'COMPROBACIONES', imptelefonema: 'TELEFONEMA' };
 
 /** Busca en un JPEG la fecha de la foto. Devuelve { fechaOriginal, fecha, offsetOriginal } o null. */
 export function leerExif(buf) {

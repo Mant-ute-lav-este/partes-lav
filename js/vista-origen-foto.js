@@ -78,7 +78,7 @@ function destinoTexto(pendiente) {
   const t = p && p.trabajos && p.trabajos[estado.trabajoIdx];
   if (!t) return '';
   const fase = fasesFoto(p, t).find(([f]) => f === pendiente.fase);
-  return `Trabajo ${estado.trabajoIdx + 1}${fase ? ` · ${esc(fase[1])}` : ''}`;
+  return `${p.tipo === 'INCIDENCIA' ? 'Incidencia' : `Trabajo ${estado.trabajoIdx + 1}`}${fase ? ` · ${esc(fase[1])}` : ''}`;
 }
 
 export function vOrigenFoto() {

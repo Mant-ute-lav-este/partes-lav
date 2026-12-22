@@ -9,6 +9,7 @@ import {
 } from './compartidas.js';
 import { estado, ir, render, guardarYa } from './estado.js';
 import { anadirFotos } from './vista-trabajo.js';
+import { vistaDeFotos } from './modelo.js';
 
 /**
  * Al abrir la app (tras compartir desde WhatsApp): si hay fotos esperando y un pase válido, entra sin
@@ -36,7 +37,7 @@ export async function entrarConPase() {
   await renovarPase(pase);
   estado.parte = p;
   if (formato) await ir('parte');
-  else { estado.trabajoIdx = ti; await ir('trabajo'); }
+  else { estado.trabajoIdx = ti; await ir(vistaDeFotos(p)); }
   const pendiente = formato ? { formato: true, origen: 'galeria' } : { fase: pase.fase, origen: 'galeria' };
   const cuantas = () => (formato ? (p.formato1 || []).length : p.trabajos[ti].fotos.length);
   const antes = cuantas();
@@ -144,7 +145,7 @@ export async function colocarCompartidas(fase) {
     if (!fotos.length) { render(); return; }
     estado.parte = p;
     estado.trabajoIdx = ti;
-    await ir('trabajo');
+    await ir(vistaDeFotos(p));
     // Una a una: el parte se guarda con cada foto y solo entonces sale de la espera. Si la app se
     // cierra a medias, las colocadas no se repiten y las demás siguen esperando. Las que no se han
     // podido usar también salen (anadirFotos ya lo ha dicho y queda en la hoja Errores).
@@ -158,6 +159,9 @@ export async function colocarCompartidas(fase) {
   }
 }
 
+/** «INF-0012 · Trabajo 2»; una hoja de incidencia no tiene trabajos. */
+const destino = (d) => (d.tipo === 'INCIDENCIA' ? 'Hoja de incidencia' : `${esc(d.ref)} · Trabajo ${d.ti + 1}`);
+
 export function vCompartidas() {
   const c = estado.compartidas;
   const n = estado.nCompartidas;
@@ -170,11 +174,11 @@ export function vCompartidas() {
   } else if (!c.elegido) {
     cuerpo = `<h3>¿De qué trabajo son?</h3>
     ${c.destinos.map((d, k) => `
-    <button class="btn secundario opcion" data-action="compartidas-trabajo" data-k="${k}">${esc(d.ref)} · Trabajo ${d.ti + 1}
+    <button class="btn secundario opcion" data-action="compartidas-trabajo" data-k="${k}">${destino(d)}
       <br><small>${d.referencia ? esc(d.referencia) : 'Falta la referencia'}</small></button>`).join('')}`;
   } else {
     const d = c.elegido;
-    cuerpo = `<p class="nota">Van a <strong>${esc(d.ref)} · Trabajo ${d.ti + 1}</strong> · ${esc(d.referencia)}</p>
+    cuerpo = `<p class="nota">Van a <strong>${destino(d)}</strong> · ${esc(d.referencia)}</p>
     <h3>¿Dónde van?</h3>
     ${d.fases.map(([f, txt]) => `<button class="btn secundario grande" data-action="compartidas-fase" data-fase="${f}">${esc(txt)}</button>`).join('')}
     ${c.destinos.length > 1 ? '<button class="btn enlace" data-action="compartidas-otro">Es de otro trabajo</button>' : ''}`;

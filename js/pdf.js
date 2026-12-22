@@ -1,37 +1,38 @@
 // PDF A4 apaisado con el aspecto del parte en papel (HERBICIDA, vertical como su papel). Se genera en el móvil con jsPDF.
 
+import { cuerpoIncidencia } from './pdf-incidencia.js';
 import { fmtFecha, fmtFechaHora, fmtNum, FORMATO1 } from './util.js';
 import { puestosDe, listaAparatos, mismoNombre } from './validaciones.js';
 import { calculosHerbicida, medioCaso, m2Caso, llevaAnexoFotos, NOMBRE_MEDIO } from './modelo.js';
 import { idsPlan } from './plan.js';
 
-const PT = 0.3528;              // 1 punto tipográfico en mm
-const M = 8;                    // margen
+export const PT = 0.3528;              // 1 punto tipográfico en mm
+export const M = 8;                    // margen
 const AN = 297 - 2 * M;         // ancho útil (281 mm)
 const FONDO = 210 - 12;         // límite inferior (deja sitio al pie)
-const PAD = 1.2;
-const GRIS = [222, 222, 222];
+export const PAD = 1.2;
+export const GRIS = [222, 222, 222];
 const OSCURO = [45, 45, 45];
 // Ancho útil y límite inferior de la hoja de este PDF (HERBICIDA va en vertical: c.an y c.fondo).
 const anchoUtil = (c) => c.an || AN;
-const fondo = (c) => c.fondo || FONDO;
+export const fondo = (c) => c.fondo || FONDO;
 
 // Las fuentes estándar del PDF solo tienen caracteres latinos (WinAnsi).
-function limpia(s) {
+export function limpia(s) {
   return String(s ?? '')
     .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .replace(/[–—]/g, '-').replace(/…/g, '...')
     .replace(/[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]/g, '');
 }
 
-function lineas(doc, texto, ancho, tam, negrita) {
+export function lineas(doc, texto, ancho, tam, negrita) {
   doc.setFont('helvetica', negrita ? 'bold' : 'normal');
   doc.setFontSize(tam);
   return doc.splitTextToSize(limpia(texto), Math.max(2, ancho - 2 * PAD));
 }
 
 /** Dibuja una fila de celdas. Cada celda: { w, t, fill, b (negrita), s (tamaño), a (alineación), color }. */
-function fila(c, celdas, { minH = 6, valign = 'middle' } = {}) {
+export function fila(c, celdas, { minH = 6, valign = 'middle' } = {}) {
   const { doc } = c;
   const med = celdas.map((x) => lineas(doc, x.t, x.w, x.s || 8, x.b));
   const lh = (x) => (x.s || 8) * PT * 1.18;
@@ -54,13 +55,14 @@ function fila(c, celdas, { minH = 6, valign = 'middle' } = {}) {
   return h;
 }
 
-function altoFila(doc, celdas) {
+export function altoFila(doc, celdas) {
   return Math.max(6, ...celdas.map((x) => lineas(doc, x.t, x.w, x.s || 8, x.b).length * (x.s || 8) * PT * 1.18 + 2 * PAD));
 }
 
-function nuevaPagina(c) {
+export function nuevaPagina(c) {
   c.doc.addPage();
   c.y = M;
+  if (c.cabecera) c.cabecera(c);   // incidencias: la cabecera se repite en cada hoja
 }
 
 function seccion(c, titulo, reserva = 14) {
@@ -80,7 +82,7 @@ function seccion(c, titulo, reserva = 14) {
  * Tabla con cabecera que se repite al saltar de página. cols: [{ t, w, a }]. Cada celda es un texto
  * o { t, color, s } para escribirla en otro color (p. ej. los avisos en rojo para la oficina) o tamaño.
  */
-function tabla(c, cols, filas, { s = 7.5, vacio = '' } = {}) {
+export function tabla(c, cols, filas, { s = 7.5, vacio = '' } = {}) {
   const cab = () => fila(c, cols.map((col) => ({ w: col.w, t: col.t, fill: GRIS, b: true, s: 6.5, a: 'center' })), { minH: 6 });
   if (c.y + 14 > fondo(c)) nuevaPagina(c);
   cab();
@@ -139,7 +141,7 @@ function descripcionTrabajo(t) {
 const FASE_TXT ={ antes: 'ANTES', durante: 'DURANTE', despues: 'DESPUÉS' };
 
 /** Reduce la foto para el anexo del PDF (las originales van aparte, a tamaño completo). */
-async function reducir(blob, lado = 900, calidad = 0.65) {
+export async function reducir(blob, lado = 900, calidad = 0.65) {
   const bmp = await createImageBitmap(blob);
   const k = Math.min(1, lado / Math.max(bmp.width, bmp.height));
   const w = Math.round(bmp.width * k);
@@ -219,13 +221,13 @@ async function paginasFotos(c, parte, leerFoto, lista, nombreAnexo, textoPie, la
 export async function generarPDF(parte, config, versionApp = '', leerFoto = null) {
   const J = window.jspdf && window.jspdf.jsPDF;
   if (!J) throw new Error('Falta el generador de PDF. Abre la app una vez con cobertura y vuelve a intentarlo.');
-  const vertical = parte.tipo === 'HERBICIDA';   // su papel es una hoja vertical
+  const vertical = parte.tipo === 'HERBICIDA' || parte.tipo === 'INCIDENCIA';   // su papel es una hoja vertical
   const doc = new J({ orientation: vertical ? 'portrait' : 'landscape', unit: 'mm', format: 'a4', compress: true });
   doc.setLineWidth(0.2);
   doc.setDrawColor(0, 0, 0);
   doc.setProperties({
     title: `Parte ${parte.tipo} ${fmtFecha(parte.fecha)} ${parte.ref}`,
-    subject: 'Parte de trabajo diario',
+    subject: parte.tipo === 'INCIDENCIA' ? 'Parte de incidencias' : 'Parte de trabajo diario',
     author: parte.capataz,
     creator: `Partes LAV ${versionApp}`,
   });
@@ -235,6 +237,10 @@ export async function generarPDF(parte, config, versionApp = '', leerFoto = null
   const linea = parte.tipo === 'INFRA' ? cab.lineaInfra : cab.lineaSuper;
   const L = { fill: GRIS, b: true, s: 7 };   // estilo de etiqueta
 
+  if (parte.tipo === 'INCIDENCIA') {
+    await cuerpoIncidencia(c, parte, versionApp, leerFoto);
+    return doc.output('blob');
+  }
   if (parte.tipo === 'MAQUINARIA') {
     if (parte.subtipo && parte.subtipo !== 'via') cuerpoLocoDresina(c, parte, cab);
     else cuerpoMaquinaria(c, parte, cab);
@@ -692,7 +698,7 @@ function cuerpoMaquinaria(c, parte, cab) {
 const ROJO = [170, 0, 0];
 
 /** Una celda suelta en (x, y): para las que ocupan varias filas (cabecera, descripción, firma). */
-function caja(doc, x, y, w, h, texto, { s = 8, b = false, a = 'center', fill = null } = {}) {
+export function caja(doc, x, y, w, h, texto, { s = 8, b = false, a = 'center', fill = null } = {}) {
   if (fill) { doc.setFillColor(...fill); doc.rect(x, y, w, h, 'FD'); } else doc.rect(x, y, w, h, 'S');
   if (texto == null || texto === '') return;
   const ls = lineas(doc, texto, w, s, b);
