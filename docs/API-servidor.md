@@ -51,11 +51,17 @@ El `token` es un secreto de sesión: guárdalo solo en el dispositivo y mándalo
 
 ## Acciones propias de Partes LAV
 
-`config`, `enviar`, `pin`, `fallo`, `planificado` y `cargarLista` pertenecen a Partes LAV (lista de la oficina, envío de partes, cambio de PIN, registro de fallos de los móviles y carga de listas). **Otra app no debe usarlas.** `cargarLista` además exige una clave de administración que no se comparte.
+`config`, `enviar`, `pin`, `fallo`, `planificado`, `incidencias`, `estadoIncidencia` y `cargarLista` pertenecen a Partes LAV (lista de la oficina, envío de partes, cambio de PIN, registro de fallos de los móviles y carga de listas). **Otra app no debe usarlas.** `cargarLista` además exige una clave de administración que no se comparte.
 
 `enviar` lleva `token`, `envioId` (UUID del envío, para no mandar un parte dos veces), `asunto`, `ref`, `cuerpo` y `archivos` (de 1 a 12; PDF y DRP en `base64`, el resto en `texto`; solo se admiten `.pdf`, `.txt`, `.json`, `.jpg`/`.jpeg` y `.drp`, y el tipo lo pone el servidor según la extensión). Los adjuntos no pueden pasar de 24 MB en total (Gmail admite 25). Responde `recibido` (fecha) y, si el parte ya había llegado, `repetido: true`.
 
 `planificado` (desde v29) lleva `token`, `fechas` (de 1 a 7, `aaaa-mm-dd`) y, opcional, `persona` (el capataz del parte; solo se usa si tiene cuenta activa en la app, comparando sin tildes ni mayúsculas; si no, va el nombre de la cuenta). Pide al portal de la UTE los trabajos planificados y responde `visible` (si la cuenta ve la precarga: ajustes `planActiva` / `planProbadores`), `persona`, `fechas`, `trabajos` (tal como los da el portal), `personaPortal` y `versionPlan`. Si el portal falla, no está configurado o no conoce a la persona, responde `ok: true` con `trabajos: []`, `sinPlan: true` y `motivo` (`portal`, `persona` o `sinPortal`). Solo da error por sesión, cuenta no activa o fechas mal. La llamada al portal va sin el bloqueo del servidor; el servidor no tiene tiempo máximo para ella, así que la app debe cortar a los 15 s.
+
+`incidencias` (desde v30) lleva `token` y responde `fecha`, `oficina` (si la cuenta puede cerrar y reabrir) e `incidencias`: las abiertas y las cerradas de los últimos 30 días. Cada una trae `id`, `numero`, `anio`, `tipo` (`INFRA`/`SUPER`), `lugar`, `fijos`, `estado` (`abierta`/`cerrada`), `pendiente`, `banda`, `creada`, `cambiada`, `repetida`, `cambios` (`fecha`, `quien`, `que`) y `visitas` en orden: el bloque `visita` tal como se envió, más `nombre`, `recibido`, `momento`, `carpeta` y `mia`. Da error si la cuenta no las ve (ajustes `incidenciasActiva` / `incidenciasProbadores`).
+
+`estadoIncidencia` (desde v30) lleva `token`, `id` y `estado` (`abierta` o `cerrada`). Solo para los correos del ajuste `incidenciasOficina`. Repetirla no cambia nada.
+
+Una visita se manda con `enviar`. Su Datos_ lleva `tipo: "INCIDENCIA"`, `carpeta`, `incidencia` (`id`, `numero`, `anio`, `tipo`, `lugar`, `fijos`; `corregida: true` si se han corregido los datos fijos; `distinta: true` si el capataz ha dicho que no es la que ya tenía ese número) y `visita` (`id`, `n`, `rev`, `fecha` (la de llegada), `llegada`, `fin`, `estado`, `pendiente` obligatorio si sigue abierta, `banda` y el resto de la hoja). Una corrección lleva el mismo `visita.id` con `rev` mayor y otro `envioId`.
 
 ## Pendiente (aún no existe)
 

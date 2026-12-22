@@ -8,6 +8,7 @@
  *   y, a quien ve el botón HERBICIDA, los casos SIOS de la campaña, los productos y las máquinas).
  * - Recibe los partes y los manda por correo a la oficina, donde Power Automate los
  *   guarda en la carpeta de Teams.
+ * - Guarda las incidencias con sus visitas y si están abiertas o cerradas (v30).
  * - Manda los datos de cada parte (sin fotos) al portal de la UTE, si está configurado.
  *
  * Los datos viven en la hoja de cálculo «Partes LAV · Datos», que crea configurar().
@@ -21,7 +22,7 @@
 // Número de esta versión del servidor. SUBIRLO en cada despliegue (el mismo que «Versión N» en
 // Gestionar implementaciones) y apuntarlo en el CHANGELOG. Sale en la lista que pide la app
 // (Menú → «Servidor: vN») y en la página de la URL: así se comprueba qué versión está en marcha.
-const VERSION_SERVIDOR = 29;
+const VERSION_SERVIDOR = 30;
 const ZONA = 'Europe/Madrid';
 const MAX_ADJUNTOS_BYTES = 24 * 1024 * 1024;   // Gmail admite 25 MB por correo
 const MAX_ARCHIVOS = 12;   // PDF, Datos y Fotos, más hasta 6 registros DRP de la bateadora (con margen)
@@ -46,6 +47,8 @@ const ACCIONES = {
   fallo: registrarFallos_,
   salir: salir_,
   planificado: planificado_,
+  incidencias: incidencias_,
+  estadoIncidencia: estadoIncidencia_,
 };
 
 // Acciones que se bloquean ellas mismas solo en los tramos cortos: enviar un parte con fotos
@@ -54,7 +57,8 @@ const ACCIONES = {
 const SIN_BLOQUEO = { enviar: true, planificado: true };
 
 // Acciones que llevan el token de sesión del móvil (las que llaman a usuarioDeSesion_).
-const CON_SESION = { estado: true, config: true, enviar: true, pin: true, fallo: true, salir: true, planificado: true };
+const CON_SESION = { estado: true, config: true, enviar: true, pin: true, fallo: true, salir: true, planificado: true,
+  incidencias: true, estadoIncidencia: true };
 
 // Acciones sin sesión que llevan el correo (y algunas el PIN). Su forma se mira antes del bloqueo: una
 // ráfaga de peticiones con correos o PIN inventados al azar ya no deja «ocupado» a los demás móviles.
@@ -193,11 +197,15 @@ function configurar() {
   crearHoja_(libro, 'PersonalMaquinaria', ['Nombre', 'Empresa', 'Categoria']);
   crearHoja_(libro, 'Motivos', ['Tipo', 'Motivo']);
   Object.keys(HERBICIDA_).forEach((k) => crearHoja_(libro, HERBICIDA_[k].hoja, HERBICIDA_[k].cab));
+  crearHoja_(libro, 'Incidencias', CAB_INCIDENCIAS);
+  crearHoja_(libro, 'VisitasIncidencia', CAB_VISITAS);
+  crearHoja_(libro, 'IncidenciasPendientes', CAB_INC_PENDIENTES);
   const ajustes = crearHoja_(libro, 'Ajustes', ['Clave', 'Valor']);
   // Los ajustes de la campaña de herbicida, si aún no están: la campaña empieza apagada.
   const claves = ajustes.getDataRange().getValues().map((f) => String(f[0]));
-  // Y los de la precarga del planificador (v29): también empieza apagada.
-  [['herbicidaActiva', 'no'], ['herbicidaProbadores', ''], ['planActiva', 'no'], ['planProbadores', '']].forEach((a) => {
+  // Y los de la precarga del planificador (v29) y las incidencias (v30): también empiezan apagadas.
+  [['herbicidaActiva', 'no'], ['herbicidaProbadores', ''], ['planActiva', 'no'], ['planProbadores', ''],
+    ['incidenciasActiva', 'no'], ['incidenciasProbadores', ''], ['incidenciasOficina', '']].forEach((a) => {
     if (claves.indexOf(a[0]) < 0) ajustes.appendRow(a);
   });
   crearHoja_(libro, 'Errores', ['Recibido', 'Fecha', 'Usuario', 'Version', 'Tipo', 'Mensaje']);
@@ -717,6 +725,7 @@ function config_(d) {
       motivos: motivos,
       herbicida: herbicida_(aj, u.Email),
       planificador: planificador_(aj, u.Email),
+      incidencias: permisosIncidencias_(aj, u.Email),
     },
   };
 }
@@ -731,6 +740,7 @@ function configVacia_() {
     maquinasVia: [], personalMaquinaria: [], vehiculos: [], motivos: { infra: [], super: [] },
     herbicida: herbicidaVacio_(),
     planificador: { activa: false, probador: false, visible: false },
+    incidencias: { activa: false, probador: false, visible: false, oficina: false },
   };
 }
 
@@ -1067,6 +1077,252 @@ function asegurarHoja_(nombre, cabeceras) {
   return libro.getSheetByName(nombre) || crearHoja_(libro, nombre, cabeceras);
 }
 
+// ---------- Incidencias (v30) ----------
+
+// Una incidencia son varias visitas: cada visita es un envío (PDF, Datos_ y Fotos_) como el de un parte, con
+// el bloque «incidencia» y el bloque «visita» en su Datos_. Aquí se guarda a qué incidencia pertenece cada
+// una y si está abierta o cerrada: este servidor es el único sitio donde vive ese estado.
+const CAB_INCIDENCIAS = ['Id', 'Numero', 'Anio', 'Tipo', 'Lugar', 'Fijos', 'Estado', 'EstadoDe', 'EstadoMomento',
+  'Pendiente', 'Banda', 'Creada', 'Cambiada', 'Repetida', 'Cambios'];
+const CAB_VISITAS = ['Id', 'Incidencia', 'N', 'Rev', 'Email', 'Nombre', 'Recibido', 'Momento', 'Carpeta', 'Datos'];
+const CAB_INC_PENDIENTES = ['Recibido', 'Email', 'Nombre', 'Ref', 'Datos'];
+const DIAS_CERRADAS = 30;   // las cerradas siguen saliendo en la lista este tiempo
+const ID_LARGO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const CARPETA_INCIDENCIA = /^Incidencias\/\d{4}\/[0-9A-Za-z-]{1,15}_[0-9a-f]{4}\/V\d{1,3}_\d{4}-\d{2}-\d{2}_\d{4}_[0-9a-f]{4}$/;
+
+/** ¿Ve este usuario las incidencias, y es de la oficina (puede cerrar y reabrir)? Los correos no salen de aquí. */
+function permisosIncidencias_(aj, email) {
+  const esta = (lista) => correosValidos_(lista).split(',').indexOf(String(email || '').toLowerCase()) >= 0;
+  const activa = siNo_(aj.incidenciasActiva);
+  const probador = esta(aj.incidenciasProbadores);
+  const visible = activa || probador;
+  return { activa: activa, probador: probador, visible: visible, oficina: visible && esta(aj.incidenciasOficina) };
+}
+
+/**
+ * El Datos_ de una visita, comprobado; null si el envío es un parte normal. Lanza error si está mal: se
+ * llama antes de mandar el correo, para que no salga una visita que luego no se pueda apuntar.
+ */
+function incidenciaDe_(d) {
+  const a = (Array.isArray(d.archivos) ? d.archivos : []).find((x) => String((x && x.nombre) || '').indexOf('Datos_') === 0);
+  let x = null;
+  try { x = JSON.parse(String((a && a.texto) || '')); } catch (e) { return null; }   // lo rechaza comprobarRutas_
+  if (!x) return null;
+  const enCarpeta = String(x.carpeta || '').indexOf('Incidencias/') === 0;
+  if (x.tipo !== 'INCIDENCIA' && !enCarpeta) return null;
+  const i = x.incidencia || {};
+  const v = x.visita || {};
+  const bien = x.tipo === 'INCIDENCIA' && CARPETA_INCIDENCIA.test(String(x.carpeta)) &&
+    ID_LARGO.test(String(i.id)) && ID_LARGO.test(String(v.id)) &&
+    /^[0-9A-Za-z-]{1,15}$/.test(String(i.numero)) && /^\d{4}$/.test(String(i.anio)) &&
+    (i.tipo === 'INFRA' || i.tipo === 'SUPER') && i.fijos && typeof i.fijos === 'object' && JSON.stringify(i.fijos).length <= 5000 &&
+    v.n >= 1 && v.n <= 999 && v.rev >= 1 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(String(v.fecha)) && /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.llegada)) &&
+    (v.estado === 'cerrada' || (v.estado === 'abierta' && String(v.pendiente || '').trim()));
+  if (!bien) throw new Error('La hoja de la incidencia no está completa o tiene un dato que no se admite. Revísala.');
+  return { carpeta: String(x.carpeta), ref: String(x.ref || ''), incidencia: i, visita: v };
+}
+
+/**
+ * Apunta la visita cuando el correo YA ha salido: nunca lanza error (la app reenviaría la visita). Si no
+ * puede, la deja en IncidenciasPendientes y se vuelve a probar al pedir la lista y con el resumen diario.
+ */
+function apuntarIncidencia_(x, u, recibido) {
+  const lock = LockService.getScriptLock();
+  let error = '';
+  let cogido = false;
+  try {
+    cogido = lock.tryLock(20000);
+    if (!cogido) throw new Error('servidor ocupado');
+    aplicarVisita_(x, { email: String(u.Email), nombre: String(u.Nombre), recibido: recibido });
+  } catch (err) {
+    error = String((err && err.message) || err);
+  } finally {
+    if (cogido) lock.releaseLock();
+  }
+  if (!error) return;
+  try {
+    asegurarHoja_('IncidenciasPendientes', CAB_INC_PENDIENTES)
+      .appendRow([recibido, String(u.Email), String(u.Nombre), celda_(x.ref), JSON.stringify(x)]);
+    apuntarError_('incidencias', x.ref + ': ' + error + ' · queda en IncidenciasPendientes');
+  } catch (err) {
+    apuntarError_('incidencias', x.ref + ': ' + error + ' · SIN APUNTAR: está en el correo y en Teams');
+  }
+}
+
+/** Vuelve a probar las visitas pendientes de apuntar. Se llama con el bloqueo cogido. Devuelve cuántas quedan. */
+function reintentarIncidencias_() {
+  const t = tabla_('IncidenciasPendientes');
+  let quedan = 0;
+  const hechas = [];
+  t.filas.forEach((f) => {
+    try {
+      aplicarVisita_(JSON.parse(String(f.Datos)), { email: String(f.Email), nombre: String(f.Nombre), recibido: String(f.Recibido) });
+      hechas.push(f._fila);
+    } catch (err) {
+      quedan++;
+    }
+  });
+  hechas.reverse().forEach((fila) => t.h.deleteRows(fila, 1));   // de abajo arriba: quitar una mueve las demás
+  return quedan;
+}
+
+/**
+ * Guarda una visita y pone al día su incidencia. Se puede repetir sin duplicar nada: la visita se busca por
+ * su identificador y una revisión igual o más vieja no cambia nada. Se llama con el bloqueo cogido.
+ * La fila de la visita se escribe la última: si algo falla antes, al repetirlo se hace entero.
+ */
+function aplicarVisita_(x, quien) {
+  const i = x.incidencia;
+  const v = x.visita;
+  const ti = tablaSegura_('Incidencias', CAB_INCIDENCIAS);
+  const tv = tablaSegura_('VisitasIncidencia', CAB_VISITAS);
+  const antes = tv.filas.find((f) => String(f.Id) === v.id);
+  if (antes && Number(antes.Rev) >= Number(v.rev)) return;
+
+  // Manda lo último que ha pasado: una visita de antes que llega tarde, o que se corrige, no cambia el estado que
+  // dejó otra visita posterior o la oficina. Una fecha del futuro (mal puesta) cuenta como «ahora».
+  const ahora = String(quien.recibido).slice(0, 16);
+  const suyo = finDeVisita_(v);
+  const momento = suyo > ahora ? ahora : suyo;
+  const estado = {
+    Estado: v.estado, EstadoDe: v.id, EstadoMomento: momento, Cambiada: String(quien.recibido),
+    Pendiente: celda_(v.estado === 'abierta' ? String(v.pendiente).slice(0, 1000) : ''),
+    Banda: v.estado === 'abierta' && v.banda ? 'sí' : 'no',
+  };
+  const fijos = {
+    Numero: celda_(i.numero), Anio: String(i.anio), Tipo: i.tipo,
+    Lugar: celda_(String(i.lugar || '').slice(0, 200)), Fijos: JSON.stringify(i.fijos),
+  };
+  const fila = ti.filas.find((f) => String(f.Id) === i.id);
+  if (!fila) {
+    const otra = ti.filas.some((f) => String(f.Numero) === String(i.numero) && String(f.Anio) === String(i.anio));
+    const nueva = Object.assign({ Id: i.id, Creada: String(quien.recibido), Repetida: otra && !i.distinta ? 'sí' : 'no', Cambios: '[]' }, fijos, estado);
+    ti.h.appendRow(CAB_INCIDENCIAS.map((c) => nueva[c]));
+  } else {
+    const cambios = {};
+    if (String(fila.EstadoDe) === v.id || momento >= String(fila.EstadoMomento)) Object.assign(cambios, estado);
+    // Los datos fijos solo se tocan si el capataz los ha corregido: su móvil puede tener una lista vieja.
+    if (i.corregida) Object.assign(cambios, fijos, { Cambios: conCambio_(fila, quien, 'Datos corregidos en la visita ' + v.n) });
+    escribir_(ti, fila._fila, cambios);
+  }
+
+  let datos = JSON.stringify(v);
+  if (datos.length > MAX_CELDA) datos = JSON.stringify({ medidas: String(v.medidas || '').slice(0, 5000), recortada: true });
+  const filaV = {
+    Id: v.id, Incidencia: i.id, N: String(v.n), Rev: String(v.rev), Email: quien.email, Nombre: celda_(quien.nombre),
+    Recibido: String(quien.recibido), Momento: momento, Carpeta: x.carpeta, Datos: datos,
+  };
+  if (antes) escribir_(tv, antes._fila, filaV);
+  else tv.h.appendRow(CAB_VISITAS.map((c) => filaV[c]));
+}
+
+/** Cuándo acabó la visita: es cuando se dijo cómo quedaba. Sin hora de fin, la de llegada. `fecha` es la de la llegada. */
+function finDeVisita_(v) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v.fin))) return v.fecha + 'T' + v.llegada;
+  let dia = v.fecha;
+  if (v.fin < v.llegada) {   // acaba al día siguiente (a mediodía UTC, para que el cambio de hora no estorbe)
+    dia = new Date(new Date(v.fecha + 'T12:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+  }
+  return dia + 'T' + v.fin;
+}
+
+/** tabla_ de una hoja que, si no existe, se crea. */
+function tablaSegura_(nombre, cabeceras) {
+  asegurarHoja_(nombre, cabeceras);
+  return tabla_(nombre);
+}
+
+/** El historial de la incidencia (JSON) con un cambio más. Se quedan los 50 últimos. */
+function conCambio_(fila, quien, que) {
+  return JSON.stringify(json_(fila.Cambios, []).concat({ fecha: String(quien.recibido), quien: quien.nombre, que: que }).slice(-50));
+}
+
+function json_(texto, siNo) {
+  try { return JSON.parse(String(texto)) || siNo; } catch (e) { return siNo; }
+}
+
+/**
+ * Todas las incidencias con sus visitas en orden. `email`: para marcar las visitas de quien pregunta.
+ * shortcut: lee las dos hojas enteras. Va bien con unos miles de visitas; más allá, archivar las cerradas viejas.
+ */
+function leerIncidencias_(email) {
+  const visitas = {};
+  tabla_('VisitasIncidencia').filas.forEach((f) => {
+    const v = Object.assign({}, json_(f.Datos, {}), {
+      id: String(f.Id), n: Number(f.N), rev: Number(f.Rev), nombre: String(f.Nombre), recibido: String(f.Recibido),
+      momento: String(f.Momento), carpeta: String(f.Carpeta), mia: String(f.Email).toLowerCase() === String(email || '').toLowerCase(),
+    });
+    (visitas[String(f.Incidencia)] = visitas[String(f.Incidencia)] || []).push(v);
+  });
+  return tabla_('Incidencias').filas.filter((f) => f.Id).map((f) => {
+    const abierta = String(f.Estado) === 'abierta';
+    return {
+      id: String(f.Id), numero: String(f.Numero), anio: String(f.Anio), tipo: String(f.Tipo), lugar: String(f.Lugar),
+      fijos: json_(f.Fijos, {}), estado: abierta ? 'abierta' : 'cerrada',
+      pendiente: abierta ? String(f.Pendiente || '') : '', banda: abierta && siNo_(f.Banda),
+      creada: String(f.Creada), cambiada: String(f.Cambiada), repetida: siNo_(f.Repetida), cambios: json_(f.Cambios, []),
+      visitas: (visitas[String(f.Id)] || []).sort((a, b) => a.momento.localeCompare(b.momento) || a.n - b.n),
+    };
+  });
+}
+
+/** Para la app: las abiertas y las cerradas hace poco. */
+function incidencias_(d) {
+  const u = usuarioDeSesion_(d.token, true);
+  const permisos = permisosIncidencias_(ajustes_(), u.Email);
+  if (!permisos.visible) throw new Error('Las incidencias no están activadas para tu cuenta.');
+  reintentarIncidencias_();
+  const limite = Date.now() - DIAS_CERRADAS * 86400000;
+  return {
+    fecha: ahora_(),
+    oficina: permisos.oficina,
+    incidencias: leerIncidencias_(u.Email).filter((i) => i.estado === 'abierta' || new Date(i.cambiada).getTime() >= limite),
+  };
+}
+
+/** La oficina cierra o reabre una incidencia sin hacer una visita. Repetirlo no cambia nada. */
+function estadoIncidencia_(d) {
+  const u = usuarioDeSesion_(d.token, true);
+  if (!permisosIncidencias_(ajustes_(), u.Email).oficina) throw new Error('Solo la oficina puede cerrar o reabrir una incidencia.');
+  if (d.estado !== 'abierta' && d.estado !== 'cerrada') throw new Error('Estado no válido.');
+  const t = tabla_('Incidencias');
+  const fila = t.filas.find((f) => String(f.Id) === String(d.id || ''));
+  if (!fila || !d.id) throw new Error('Esa incidencia no existe.');
+  if (String(fila.Estado) !== d.estado) {
+    const quien = { nombre: String(u.Nombre), recibido: ahora_() };
+    escribir_(t, fila._fila, {
+      Estado: d.estado, EstadoDe: 'oficina', EstadoMomento: quien.recibido.slice(0, 16), Cambiada: quien.recibido,
+      Cambios: conCambio_(fila, quien, d.estado === 'cerrada' ? 'Cerrada por la oficina' : 'Reabierta por la oficina'),
+    });
+  }
+  return { estado: d.estado };
+}
+
+/** El apartado de incidencias del resumen diario ('' si no hay nada que contar). */
+function resumenIncidencias_() {
+  if (!hoja_('Incidencias') && !hoja_('IncidenciasPendientes')) return '';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  let quedan;
+  try { quedan = reintentarIncidencias_(); } finally { lock.releaseLock(); }
+  const lineas = [];
+  const abiertas = leerIncidencias_('').filter((i) => i.estado === 'abierta');
+  if (abiertas.length) lineas.push('Incidencias abiertas: ' + abiertas.length);
+  abiertas.forEach((i) => {
+    const dias = Math.max(0, Math.floor((Date.now() - new Date((i.fijos.fecha || i.creada.slice(0, 10)) + 'T00:00:00').getTime()) / 86400000));
+    const veces = {};
+    i.visitas.forEach((v) => { veces[v.n] = (veces[v.n] || 0) + 1; });
+    const dobles = Object.keys(veces).filter((n) => veces[n] > 1).map((n) => 'la visita ' + n + ' está dos veces');
+    lineas.push(['- ' + i.numero + '/' + i.anio, i.tipo, i.lugar, i.visitas.length + (i.visitas.length === 1 ? ' visita' : ' visitas'),
+      dias + (dias === 1 ? ' día' : ' días')]
+      .concat(i.banda ? ['BANDA'] : [], 'Pendiente: ' + i.pendiente).join(' · ') +
+      (i.repetida ? ' · REVISAR: mismo nº que otra' : '') + (dobles.length ? ' · REVISAR: ' + dobles.join(', ') : ''));
+  });
+  if (quedan) lineas.push('Visitas sin apuntar: ' + quedan + ' · detalle en la hoja «Errores».');
+  return lineas.join('\n');
+}
+
 // ---------- Envío de partes ----------
 
 /**
@@ -1089,22 +1345,31 @@ function enviar_(d) {
   const hecho = 'h:' + envioId;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw ocupado_('El servidor está ocupado. Se reintentará.');
-  let u, aj;
+  let u, aj, previo;
   try {
     u = usuarioDeSesion_(d.token, true);
     // Si la app reintenta un envío que ya llegó (p. ej. se cortó la cobertura al recibir
     // la respuesta), no se manda dos veces.
-    const previo = cache.get(hecho) || recibidoEnEnvios_(envioId);
-    if (previo) return { recibido: String(previo), repetido: true };
-    if (cache.get(reserva)) throw ocupado_('Este parte se está enviando. Se comprobará en un momento.');
-    aj = ajustes_();
-    if (!aj.destinatario) throw new Error('Falta el correo de destino en los ajustes del servidor.');
-    cache.put(reserva, '1', 600);
+    previo = cache.get(hecho) || recibidoEnEnvios_(envioId);
+    if (!previo) {
+      if (cache.get(reserva)) throw ocupado_('Este parte se está enviando. Se comprobará en un momento.');
+      aj = ajustes_();
+      if (!aj.destinatario) throw new Error('Falta el correo de destino en los ajustes del servidor.');
+      cache.put(reserva, '1', 600);
+    }
   } finally {
     lock.releaseLock();
   }
-  let r;
+  if (previo) {
+    // Visita de una incidencia: el servidor pudo cortarse tras el correo y antes de apuntarla (repetirlo no duplica).
+    let otra = null;
+    try { otra = incidenciaDe_(d); } catch (x) { /* ya salió: no se puede dar error */ }
+    if (otra) apuntarIncidencia_(otra, u, /^\d{4}-/.test(previo) ? String(previo) : ahora_());
+    return { recibido: String(previo), repetido: true };
+  }
+  let r, incidencia;
   try {
+    incidencia = incidenciaDe_(d);
     r = mandarParte_(d, u, aj);
   } catch (err) {
     cache.remove(reserva);   // el correo no ha salido: se puede volver a intentar ya
@@ -1126,6 +1391,11 @@ function enviar_(d) {
   // Sin apunte, la reserva se alarga 6 horas: otra defensa más, además de la marca «ya enviado».
   if (apuntado) cache.remove(reserva);
   else try { cache.put(reserva, '1', 21600); } catch (x) { /* nada más que hacer */ }
+  // Las incidencias no llevan nº de parte y, de momento, no se mandan al portal de la UTE.
+  if (incidencia) {
+    apuntarIncidencia_(incidencia, u, r.fecha);
+    return { recibido: r.fecha };
+  }
   // El parte ya ha salido y está apuntado: si esto falla no se puede dar error (la app lo reenviaría).
   // Sin el número guardado, la próxima vez se vuelve a calcular desde Envios.
   try {
@@ -1222,7 +1492,7 @@ function comprobarRutas_(adjuntos) {
     const nombre = b.getName();
     if (nombre.indexOf('Datos_') === 0) {
       const d = leer(b);
-      if (!d || typeof d.carpeta !== 'string' || !CARPETA_PARTE.test(d.carpeta)) throw new Error(mal);
+      if (!d || typeof d.carpeta !== 'string' || !(CARPETA_PARTE.test(d.carpeta) || CARPETA_INCIDENCIA.test(d.carpeta))) throw new Error(mal);
     } else if (nombre.indexOf('Fotos_') === 0) {
       const f = leer(b);
       if (!f || !Array.isArray(f.fotos)) throw new Error(mal);
@@ -1531,6 +1801,13 @@ function resumenDiario_() {
       String(f.Recibido).slice(11, 16) + '  ' + String(f.Ref) + '  ' + String(f.Nombre)).join('\n') +
       '\n\nComprueba que están en la carpeta de Teams: este resumen solo cuenta lo recibido por el servidor.';
   }
+  let deIncidencias;
+  try {
+    deIncidencias = resumenIncidencias_();
+  } catch (err) {
+    deIncidencias = 'No se han podido leer las incidencias: ' + ((err && err.message) || err);
+  }
+  if (deIncidencias) cuerpo += '\n\n' + deIncidencias;
   let limpieza;
   try {
     const n = limpiarSesiones_();
