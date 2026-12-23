@@ -20,7 +20,7 @@ import { CLAVE_INCIDENCIAS } from './incidencias.js';
 import { app, estado, sincronizar, refrescarVista, ir, guardarYa, rellenando } from './estado.js';
 import { onInput, onChange, onSubmit, onClick } from './eventos.js';
 
-export const APP_VERSION = '0.36.0';
+export const APP_VERSION = '0.36.1';
 
 // ---------- Arranque ----------
 

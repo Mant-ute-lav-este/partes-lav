@@ -13,9 +13,16 @@ const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 let avisoReintento = null;
 export function alReintentar(fn) { avisoReintento = fn; }
 
+/** Lo que contesta Code.gs (SESION_NO_VALIDA) si la sesión ya no vale: PIN cambiado en otro móvil o 180 días sin uso. */
+export const SESION_NO_VALIDA = 'Sesión no válida. Vuelve a entrar.';
+// La app escucha aquí para ofrecer «Volver a entrar», sea cual sea la petición rechazada.
+let avisoSesion = null;
+export function alCaducarSesion(fn) { avisoSesion = fn; }
+
 /**
  * Llama a una acción del servidor. Los errores de red llevan `red = true`
- * (el parte se queda en cola y se reintenta); los demás traen el mensaje del servidor.
+ * (el parte se queda en cola y se reintenta); los demás traen el mensaje del servidor y, si es
+ * porque la sesión ya no vale, `sesion = true`.
  *
  * Google a veces pierde la respuesta aunque la acción se haya hecho, y devuelve una página
  * de error. Por eso se reintenta solo, con el mismo identificador de petición: el servidor
@@ -33,6 +40,7 @@ export async function api(accion, datos = {}, { timeout = 45000, intentos = 5 } 
     try {
       return await llamar(cuerpo, timeout);
     } catch (e) {
+      if (e.sesion && avisoSesion) avisoSesion(datos.token);
       if (!e.red || !navigator.onLine) throw e;
       error = e;
     }
@@ -58,7 +66,11 @@ async function llamar(cuerpo, timeout) {
       throw fallo('El servidor no ha respondido bien. Se reintentará.');
     }
     if (j.reintentar) throw fallo(j.error || 'El servidor está ocupado. Se reintentará.');
-    if (!j.ok) throw new Error(j.error || 'Error del servidor');
+    if (!j.ok) {
+      const err = new Error(j.error || 'Error del servidor');
+      if (j.error === SESION_NO_VALIDA) err.sesion = true;
+      throw err;
+    }
     return j;
   } finally {
     clearTimeout(t);

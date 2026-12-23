@@ -8,7 +8,7 @@ import {
   CLASES_INFRA, TIPOS_SUPER, CAUSAS, ELEMENTOS, MATERIALES, SOLUCIONES, VEHICULOS,
   faltasIncidencia, duracion, lugar, clase, mismoNumero, siguienteVisita, deLista, ponerAlDia,
 } from './incidencias.js';
-import { estado, ir, render, guardarYa, guardarPronto } from './estado.js';
+import { estado, ir, render, guardarSiPuede, guardarPronto } from './estado.js';
 import { campo, campoHora, campoPk, radio } from './campos.js';
 import { seccionPersonal, avisoPeso } from './vista-parte.js';
 import { vFotoGrande } from './vista-trabajo.js';
@@ -233,7 +233,7 @@ export async function esLaMisma(id) {
   p.incidencia = deLista(inc);
   p.visita.n = siguienteVisita(listaIncidencias(), await db.listarPartes(), id);
   ponerAlDia(p);
-  await guardarYa();
+  await guardarSiPuede();
   render();
   toast('Tu hoja se añadirá como otra visita', 4000);
 }
@@ -241,7 +241,7 @@ export async function esLaMisma(id) {
 export async function esOtra() {
   estado.parte.incidencia.distinta = true;
   estado.incCapa = null;
-  await guardarYa();
+  await guardarSiPuede();
   render();
 }
 
@@ -262,7 +262,7 @@ export async function enviarIncidencia() {
   const p = estado.parte;
   if (faltasIncidencia(p).length) {
     estado.incIntento = true;
-    await guardarYa();
+    await guardarSiPuede();
     render();
     const el = document.getElementById('lista-faltas');
     if (el) el.scrollIntoView({ block: 'center' });
@@ -275,9 +275,14 @@ export async function enviarIncidencia() {
   if (!p.rectificaA) p.visita.n = siguienteVisita(listaIncidencias(), await db.listarPartes(), p.incidencia.id);
   if (estado.parte !== p || p.estado !== 'borrador') return;   // un segundo toque
   ponerAlDia(p);
+  const cierreAntes = p.cierre;
   p.cierre = isoLocal();
   p.estado = 'cerrado';
-  await guardarYa();
+  if (!await guardarSiPuede()) {   // sigue en borrador, como está guardado
+    p.cierre = cierreAntes;
+    p.estado = 'borrador';
+    return;
+  }
   estado.enviarSolo = p.id;
   await ir('envio');
 }

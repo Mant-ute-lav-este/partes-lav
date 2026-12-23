@@ -9,7 +9,7 @@ import {
 } from './validaciones.js';
 import { EQUIPOS, textoEquipo, persona, normalizarParte } from './modelo.js';
 import {
-  estado, ir, render, guardarYa, guardarPronto, catalogo, equiposCfg, indiceEquipo, medidasCfg,
+  estado, ir, render, guardarSiPuede, guardarPronto, catalogo, equiposCfg, indiceEquipo, medidasCfg,
 } from './estado.js';
 import { cabeceraParte, refParte, radio, vErrores } from './campos.js';
 import { seccionExtras, vPreguntaExtras } from './vista-extras.js';
@@ -278,7 +278,7 @@ export async function avisoPeso(p) {
 }
 
 export async function cerrarParte() {
-  await guardarYa();
+  if (!await guardarSiPuede()) return;
   const maq = estado.parte.tipo === 'MAQUINARIA';
   const errores = estado.parte.tipo === 'HERBICIDA' ? validarHer(estado.parte)
     : !maq ? validar(estado.parte)
@@ -308,9 +308,14 @@ export async function cerrarParte() {
   const aviso = await avisoPeso(estado.parte);
   if (aviso && !confirm(aviso)) return;
   if (!confirm('¿Cerrar el parte? Después ya no se puede cambiar: solo corregir con una revisión nueva.')) return;
-  estado.parte.cierre = isoLocal();
-  estado.parte.estado = 'cerrado';
-  await guardarYa();
+  const cierreAntes = p.cierre;
+  p.cierre = isoLocal();
+  p.estado = 'cerrado';
+  if (!await guardarSiPuede()) {   // sigue en borrador, como está guardado
+    p.cierre = cierreAntes;
+    p.estado = 'borrador';
+    return;
+  }
   ir('envio');
 }
 

@@ -2,9 +2,9 @@
 // (copias de prueba), cargar la lista desde un archivo.
 
 import * as db from './db.js';
-import { hayServidor } from './servidor.js';
+import { api, hayServidor, SESION_NO_VALIDA } from './servidor.js';
 import { esc, toast } from './util.js';
-import { estado, ir, sincronizar, cargarConfigServidor } from './estado.js';
+import { estado, ir, sincronizar, cargarConfigServidor, registrarSync, sesionCaducada } from './estado.js';
 import { barraSimple, conEspera } from './campos.js';
 import { apuntarSesionCerrada } from './fallos.js';
 import { avisarSafari } from './compartidas.js';
@@ -173,17 +173,83 @@ export async function guardarPerfilServidor({ email, nombre, token, cuenta }, pi
   const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   estado.perfil = { email, capataz: nombre, token, cuenta, pin: { salt, hash: await hashPin(pin, salt, ITER_PIN), iter: ITER_PIN } };
   await db.kvSet('perfil', estado.perfil);
-  await db.kvSet('intentosPin', null);
+  await db.kvSet('intentosPin', null).catch(() => {});
 }
 
 export async function terminarAcceso(r, email, pin) {
   await guardarPerfilServidor({ email, nombre: r.nombre, token: r.token, cuenta: r.estado }, pin);
+  await quitarErroresSesion();
   estado.reg = {};
   const cfg = await conEspera('Descargando la lista de la oficina…', () => cargarConfigServidor().then(() => true));
   if (!cfg && !estado.config) toast('No se ha podido descargar la lista. Se intentará al volver a abrir la app.', 5000);
   await ir('inicio');
   if (estado.perfil.cuenta !== 'activo') toast('Ya estás dentro. Falta que la oficina apruebe tu registro.', 5000);
+  registrarSync();
   sincronizar({ lista: false });
+}
+
+// ---------- Volver a entrar: la sesión ya no vale en el servidor ----------
+// Pasa si el PIN se cambia en otro móvil o tras 180 días sin uso. Con el PIN basta: no se borra nada, y los
+// partes en cola salen con su mismo envioId (si alguno había llegado, el servidor no lo repite).
+
+export const avisoSesionCaducada = (partes) => (sesionCaducada(partes) ? `
+    <div class="aviso">Tu sesión ha caducado. Escribe tu PIN para seguir enviando. Tus partes no se pierden.
+      <button class="btn secundario" data-action="volver-entrar">Volver a entrar</button></div>` : '');
+
+export function vReentrar() {
+  return `
+  ${barraSimple('Volver a entrar', estado.parte ? 'envio' : 'inicio')}
+  <main class="contenido">
+    <section class="tarjeta">
+      <h2>${esc(estado.perfil.capataz)}</h2>
+      <p>${esc(estado.perfil.email)}</p>
+      <form data-form="reentrar">
+        <label class="campo"><span>Escribe tu PIN</span>
+          <input name="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="current-password" required data-autofocus></label>
+        <button class="btn primario grande">Entrar</button>
+      </form>
+      <p class="nota">Si has cambiado el PIN en otro móvil, escribe el nuevo.</p>
+      <button class="btn enlace" data-action="olvido-pin">He olvidado el PIN</button>
+    </section>
+  </main>`;
+}
+
+/** Entra con el correo de la cuenta y el PIN, y manda lo pendiente. Devuelve false si no ha podido (ya avisado). */
+export async function reentrar(pin) {
+  const antes = estado.perfil;
+  const r = await conEspera('Entrando…', () => api('login', { email: antes.email, pin }));
+  if (!r) return false;
+  try {
+    await guardarPerfilServidor({ email: antes.email, nombre: r.nombre, token: r.token, cuenta: r.estado }, pin);
+  } catch (e) {
+    console.error(e);
+    estado.perfil = antes;
+    toast(e && e.name === 'QuotaExceededError'
+      ? 'No se ha podido entrar: no hay espacio en el móvil. Libera espacio y vuelve a probar.'
+      : 'No se ha podido guardar la sesión en el móvil. Vuelve a probar.', 7000);
+    return false;
+  }
+  await quitarErroresSesion();
+  if (estado.parte) estado.parte = await db.getParte(estado.parte.id);
+  await ir(estado.parte ? 'envio' : 'inicio');
+  toast('Ya estás dentro.', 3000);
+  registrarSync();   // por si se va la cobertura antes de acabar
+  await sincronizar();
+  // Si al entrar aún se estaba enviando con la sesión vieja, ese envío ha vuelto a fallar: ahora, con la nueva.
+  if (await quitarErroresSesion()) await sincronizar({ lista: false });
+  return true;
+}
+
+/** Con una sesión nueva, el rechazo de la vieja ya no cuenta. Devuelve cuántos partes lo tenían. */
+async function quitarErroresSesion() {
+  let n = 0;
+  for (const p of await db.listarPartes()) {
+    if (p.estado !== 'en-cola' || p.errorEnvio !== SESION_NO_VALIDA) continue;
+    delete p.errorEnvio;
+    await db.putParte(p).catch(() => {});   // sin espacio: se quitará al enviarse
+    n++;
+  }
+  return n;
 }
 
 export async function cerrarSesion() {

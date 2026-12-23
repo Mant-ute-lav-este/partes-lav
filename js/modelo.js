@@ -505,6 +505,30 @@ export function colaAtascada(p, ahora = new Date(), horas = HORAS_EMERGENCIA) {
   return Number.isFinite(t) && ahora.getTime() - t > horas * 3600000;
 }
 
+/**
+ * Al corregir un parte (las incidencias tienen su regla, siguienteRev): qué se abre y con qué número.
+ * Sus revisiones son los partes del móvil con el mismo tipo y referencia. Hasta la 0.36.0 un doble toque
+ * podía dar la misma referencia a dos partes: si se sabe que vienen de originales distintos, no se mezclan.
+ * - `empezada`: corrección en borrador, si la hay (se sigue con ella).
+ * - `ultima`: la revisión más alta ya cerrada, de la que se parte (dos iguales: la que se cerró después).
+ * - `rev`: número de la corrección. Nunca uno que ya tenga otro parte con esa referencia.
+ */
+export function correccionDe(partes, p) {
+  const mismos = partes.filter((x) => x.tipo === p.tipo && x.ref === p.ref && x.id !== p.id).concat([p]);
+  const original = (x) => {
+    const vistos = new Set();
+    let y = x;
+    while (y && y.rectificaA && !vistos.has(y.id)) { vistos.add(y.id); y = mismos.find((z) => z.id === y.rectificaA.id); }
+    return y && !y.rectificaA ? y.id : null;   // null: falta alguna en el móvil
+  };
+  const suyo = original(p);
+  const orden = (a, b) => b.rev - a.rev || String(b.cierre || '').localeCompare(String(a.cierre || ''));
+  const familia = mismos.filter((x) => { const o = original(x); return !o || !suyo || o === suyo; }).sort(orden);
+  const empezada = familia.find((x) => x.estado === 'borrador' && x.rectificaA) || null;
+  const rev = Math.max(...mismos.filter((x) => x !== empezada).map((x) => x.rev)) + 1;
+  return { empezada, ultima: familia.find((x) => x.estado !== 'borrador'), rev: empezada ? Math.max(rev, empezada.rev) : rev };
+}
+
 /** Al rectificar: quita las fotos que ya no están en el móvil, para que la app pida fotos nuevas. */
 export function quitarFotosQueFaltan(p, existe) {
   let quitadas = 0;

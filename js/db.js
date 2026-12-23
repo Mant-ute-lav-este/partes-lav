@@ -6,6 +6,7 @@ import { migrarParte } from './modelo.js';
 const NOMBRE = 'partes-lav';
 const VERSION = 2;   // 2: cola de salida
 let dbp = null;
+const olvidar = () => { dbp = null; };
 
 function abrir() {
   if (!dbp) {
@@ -20,14 +21,30 @@ function abrir() {
         }
         if (!d.objectStoreNames.contains('salida')) d.createObjectStore('salida', { keyPath: 'id' });
       };
-      r.onsuccess = () => res(r.result);
+      r.onsuccess = () => {
+        // El iPhone puede cortar la conexión con la app en segundo plano: se olvida y la siguiente vez se abre otra.
+        r.result.onclose = olvidar;
+        res(r.result);
+      };
       r.onerror = () => rej(r.error);
     });
+    dbp.catch(olvidar);   // si no se ha podido abrir, que se pueda volver a intentar sin recargar la app
   }
   return dbp;
 }
 
+/** Una operación. Si la conexión estaba cortada, se abre otra y se repite una sola vez (repetirla da lo mismo). */
 async function tx(almacen, modo, fn) {
+  try {
+    return await operacion(almacen, modo, fn);
+  } catch (e) {
+    if (!e || !['InvalidStateError', 'UnknownError'].includes(e.name)) throw e;
+    olvidar();
+    return operacion(almacen, modo, fn);
+  }
+}
+
+async function operacion(almacen, modo, fn) {
   const d = await abrir();
   return new Promise((res, rej) => {
     const t = d.transaction(almacen, modo);
@@ -35,7 +52,7 @@ async function tx(almacen, modo, fn) {
     const req = fn(t.objectStore(almacen));
     if (req) req.onsuccess = () => { salida = req.result; };
     t.oncomplete = () => res(salida);
-    t.onerror = () => rej(t.error);
+    t.onerror = (ev) => rej((ev.target && ev.target.error) || t.error);   // t.error aún está vacío: la causa la trae la petición
     t.onabort = () => rej(t.error || new Error('Transacción cancelada'));
   });
 }

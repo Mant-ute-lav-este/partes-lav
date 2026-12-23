@@ -2,7 +2,7 @@
 // Se enganchan una sola vez al contenedor #app desde app.js.
 
 import * as db from './db.js';
-import { api, hayServidor } from './servidor.js';
+import { api, hayServidor, SESION_NO_VALIDA } from './servidor.js';
 import { procesarSalida } from './salida.js';
 import { setPath, toast, MAX_FORMATO1 } from './util.js';
 import { nombrePuesto, unirVias, errorPinNuevo } from './validaciones.js';
@@ -12,12 +12,12 @@ import {
 } from './modelo.js';
 import { herbicidaCfg, pintarCasos, pintarCalculosHer } from './vista-herbicida.js';
 import {
-  app, estado, entrarApp, sincronizar, cargarConfigServidor, refrescarVista, registrarSync, ir, render,
-  guardarYa, guardarPronto, maquinasDeVia, maquinasViaCfg, personalMaqCfg, catalogo, equiposCfg, medidasCfg,
+  app, estado, entrarApp, sincronizar, cargarConfigServidor, refrescarVista, registrarSync, sesionCaducada, ir, render,
+  guardarSiPuede, guardarPronto, maquinasDeVia, maquinasViaCfg, personalMaqCfg, catalogo, equiposCfg, medidasCfg,
 } from './estado.js';
 import { aplicarHora, aplicarPk, conEspera } from './campos.js';
 import {
-  ITER_PIN, terminarAcceso, cerrarSesion, hashPin, cargarConfigArchivo, guardarConfig,
+  ITER_PIN, terminarAcceso, reentrar, cerrarSesion, hashPin, cargarConfigArchivo, guardarConfig,
 } from './vista-acceso.js';
 import { nuevoParte, contestarRepetir } from './vista-inicio.js';
 import { textoEspacio } from './espacio.js';
@@ -388,6 +388,8 @@ export async function onSubmit(e) {
     const pin = f.pin.value.trim();
     const r = await conEspera('Entrando…', () => api('login', { email, pin }));
     if (r) await terminarAcceso(r, email, pin);
+  } else if (tipo === 'reentrar') {
+    if (!await reentrar(f.pin.value.trim())) f.pin.value = '';
   } else if (tipo === 'rec-email') {
     const email = f.email.value.trim().toLowerCase();
     const ok = await conEspera('Enviando el código…', () => api('codigo', { email, para: 'pin' }));
@@ -448,6 +450,7 @@ export async function onClick(e) {
       }
       break;
     case 'ir': ir(el.dataset.vista); break;
+    case 'volver-entrar': ir('reentrar'); break;
     case 'reenviar-codigo': {
       const { email, para } = estado.reg;
       const ok = await conEspera('Enviando otro código…', () => api('codigo', { email, para }));
@@ -464,7 +467,8 @@ export async function onClick(e) {
         const r = await procesarSalida();
         if (r.enviados) toast(r.enviados === 1 ? 'Parte recibido en la oficina ✓' : `${r.enviados} partes recibidos en la oficina ✓`, 4000);
         else if (r.pendientes) {
-          const fallo = (await db.listarSalida()).find((i) => i.error);
+          // El rechazo de una sesión vieja no cuenta si ya se ha vuelto a entrar.
+          const fallo = (await db.listarSalida()).find((i) => i.error && (i.error !== SESION_NO_VALIDA || sesionCaducada()));
           toast(fallo ? fallo.error : 'Todavía no se ha podido enviar. Se enviará solo cuando haya cobertura.', 5000);
         }
         refrescarVista();
@@ -535,11 +539,11 @@ export async function onClick(e) {
     case 'compartidas-otro': otroTrabajoCompartidas(); break;
     case 'compartidas-fase': colocarCompartidas(el.dataset.fase); break;
     case 'compartidas-descartar': descartarCompartidas(); break;
-    case 'nuevo-realizado': p.realizados.push(nuevoRealizado()); await guardarYa(); render(); break;
+    case 'nuevo-realizado': p.realizados.push(nuevoRealizado()); await guardarSiPuede(); render(); break;
     case 'quitar-realizado':
       if (confirm(`¿Quitar el trabajo ${i + 1}?`)) { p.realizados.splice(i, 1); guardarPronto(); render(); }
       break;
-    case 'nueva-ocupacion': p.ocupaciones.push(nuevaOcupacion(p.ocupaciones[p.ocupaciones.length - 1])); await guardarYa(); render(); break;
+    case 'nueva-ocupacion': p.ocupaciones.push(nuevaOcupacion(p.ocupaciones[p.ocupaciones.length - 1])); await guardarSiPuede(); render(); break;
     case 'quitar-ocupacion':
       if (confirm(`¿Quitar la ocupación ${i + 1}?`)) { p.ocupaciones.splice(i, 1); guardarPronto(); render(); }
       break;
@@ -555,7 +559,7 @@ export async function onClick(e) {
       const ya = p.trabajos.findIndex((x) => x !== t && codigoSios(x) === n);
       if (ya >= 0) { toast(`El SIOS ${c.caso} ya está en el caso ${ya + 1}.`, 4000); break; }
       aplicarCasoLista(t, c);
-      await guardarYa();
+      await guardarSiPuede();
       render();
       if (!c.desbroce) toast(`Ojo: en la lista al caso ${c.caso} le falta el desbroce.`, 5000);
       break;
@@ -569,7 +573,7 @@ export async function onClick(e) {
       if (ya >= 0) { toast(`El SIOS ${c.caso} ya está en la lista (caso ${ya + 1}).`, 4000); break; }
       p.trabajos.push(aplicarCasoLista(nuevoCaso(), c));
       estado.buscaSios = '';
-      await guardarYa();
+      await guardarSiPuede();
       render();
       const b = app.querySelector('#buscar-sios');
       if (b) b.focus();   // para seguir escribiendo el siguiente nº
@@ -588,7 +592,7 @@ export async function onClick(e) {
       ir('trabajo');
       break;
     }
-    case 'nuevo-vagon': p.vagones.push({ tipo: '', uic: '', m3: '' }); await guardarYa(); render(); break;
+    case 'nuevo-vagon': p.vagones.push({ tipo: '', uic: '', m3: '' }); await guardarSiPuede(); render(); break;
     case 'quitar-vagon': p.vagones.splice(i, 1); guardarPronto(); render(); break;
     case 'abrir': {
       estado.parte = await db.getParte(el.dataset.id);
@@ -597,8 +601,8 @@ export async function onClick(e) {
     }
     case 'quitar-persona': p.personal.splice(i, 1); guardarPronto(); render(); break;
     case 'extras-a-todos': extrasATodos(); break;
-    case 'extras-no': p.usaExtras = false; estado.preguntaExtras = false; await guardarYa(); cerrarParte(); break;
-    case 'extras-si': p.usaExtras = true; await guardarYa(); render(); break;
+    case 'extras-no': p.usaExtras = false; estado.preguntaExtras = false; await guardarSiPuede(); cerrarParte(); break;
+    case 'extras-si': p.usaExtras = true; await guardarSiPuede(); render(); break;
     case 'extras-cerrar': estado.preguntaExtras = false; render(); cerrarParte(); break;
     case 'extras-volver': estado.preguntaExtras = false; render(); break;
     case 'anadir-persona': {
@@ -668,7 +672,7 @@ export async function onClick(e) {
     case 'quitar-maqvia': p.maquinasVia.splice(i, 1); guardarPronto(); render(); break;
     case 'nuevo-tajo': {
       p.tajos.push(nuevoTajo());
-      await guardarYa();
+      await guardarSiPuede();
       render();
       const tajos = app.querySelectorAll('.tajo');
       if (tajos.length) tajos[tajos.length - 1].scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -712,8 +716,8 @@ export async function onClick(e) {
     case 'borrar-borrador': borrarParte(el.dataset.id); break;
     case 'cerrar-parte': cerrarParte(); break;
     case 'guardar-salir':
-      await guardarYa();
-      await ir('inicio');
+      // ir() guarda al salir; si no puede y se sale igual, no se dice que se ha guardado.
+      if (!await ir('inicio') || !await db.getParte(p.id).then((x) => x && x.modificado === p.modificado)) break;
       toast('Parte guardado. Puedes seguir con él desde «Borradores».', 4000);
       break;
     case 'cerrar-errores': estado.errores = []; render(); break;

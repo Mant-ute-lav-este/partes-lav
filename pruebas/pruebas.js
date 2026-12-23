@@ -3375,6 +3375,9 @@ async function appEnMarco() {
   f.style.cssText = 'width:400px;height:700px;border:1px solid #ccc';
   const errores = [];
   await new Promise((res) => { f.onload = res; f.src = '../index.html'; document.body.append(f); });
+  // Sin envío en segundo plano: el service worker va por su cuenta (con el servidor de verdad, no con el
+  // falso del marco) y reescribe la cola a mitad de otra prueba. Su lógica se prueba aparte, en «cola: …».
+  if (f.contentWindow.SyncManager) f.contentWindow.SyncManager.prototype.register = async () => {};
   f.contentWindow.addEventListener('error', (e) => errores.push(e.message));
   f.contentWindow.addEventListener('unhandledrejection', (e) => errores.push(String(e.reason)));
   const inicio = Date.now();
@@ -4594,7 +4597,7 @@ const ACCIONES_LIBRES = [
   'ver-foto', 'cerrar-foto', 'borrar-borrador', 'guardar-salir', 'cerrar-errores', 'reintentar-envio', 'enviar',
   'ver-pdf', 'corregir', 'origen-foto-volver', 'origen-foto-cerrar', 'origen-foto-hecho', 'abrir-casos', 'cerrar-casos',
   'cerrar-hoja-plan',
-  'inc-lista', 'inc-tipo', 'inc-anteriores', 'inc-cerrar-capa', 'inc-nueva', 'inc-ver', 'inc-continuar', 'inc-corregir', 'inc-oficina',
+  'inc-lista', 'inc-tipo', 'inc-anteriores', 'inc-cerrar-capa', 'inc-nueva', 'inc-ver', 'inc-continuar', 'inc-corregir', 'inc-oficina', 'volver-entrar',
 ];
 
 prueba('eventos: cada botón está apuntado como «toca el parte» o «no lo toca»', async () => {
@@ -5417,6 +5420,676 @@ prueba('incidencias: botón oculto si no toca, sin perder los borradores, y lo q
   cierto(!marco.m.app.querySelector('[data-action="inc-oficina"]') && !marco.m.app.querySelector('[data-action="inc-corregir"]'), 'ni oficina ni visita propia');
   await pantalla((e) => { conLista(e); e.vista = 'inicio'; }, 'INCIDENCIAS', '1 abierta');
 });
+
+// ---------- guardar sin perder nada (0.36.1) ----------
+
+/** En el marco, guardar un parte falla mientras `roto.si` sea verdadero (móvil lleno). Lo demás se guarda. */
+async function conGuardadoRoto(fn) {
+  const { f, errores } = await appEnMarco();
+  const w = f.contentWindow;
+  const real = w.IDBObjectStore.prototype.put;
+  const confirmar = w.confirm;
+  const roto = { si: true, puestos: 0, desde: 0 };   // desde: falla a partir de ese guardado
+  w.IDBObjectStore.prototype.put = function put(...a) {
+    if (this.name === 'partes' && roto.si && ++roto.puestos > roto.desde) throw new w.DOMException('Sin espacio', 'QuotaExceededError');
+    return real.apply(this, a);
+  };
+  try { return await fn(roto, w); } finally {
+    w.IDBObjectStore.prototype.put = real;
+    w.confirm = confirmar;
+    marco.m.estado.parte = null;
+    marco.m.estado.sinGuardar = false;
+    marco.m.estado.procesando = '';
+    errores.splice(0);
+  }
+}
+const rotulo = () => marco.m.app.querySelector('#guardado').textContent;
+const avisoToast = () => marco.f.contentDocument.getElementById('toast').textContent;
+const escribirObs = (texto) => {
+  const el = marco.m.app.querySelector('[data-bind="observaciones"]');
+  el.value = texto;
+  el.dispatchEvent(new marco.f.contentWindow.Event('input', { bubbles: true }));
+};
+
+prueba('guardar: si el móvil no puede guardar se avisa, y el siguiente cambio lo guarda', async () => {
+  const p = { ...borrador(ej.parteInfra()), id: crypto.randomUUID() };
+  await abrirParteEnApp(p);
+  try {
+    await conGuardadoRoto(async (roto) => {
+      escribirObs('uno');
+      await esperar(() => rotulo().includes('Sin guardar'), 'no avisa de que no se ha guardado');
+      cierto(/no hay espacio/i.test(avisoToast()), 'aviso: ' + avisoToast());
+      marco.m.render();
+      cierto(rotulo().includes('Sin guardar'), 'al repintar sigue el rótulo');
+      marco.f.contentDocument.getElementById('toast').textContent = '';
+      escribirObs('dos');
+      await new Promise((r) => setTimeout(r, 800));
+      igual(avisoToast(), '', 'el aviso no se repite en cada tecla');
+      igual(marco.errores.splice(0), [], 'ningún error suelto');
+      roto.si = false;
+      escribirObs('tres');
+      await esperar(() => rotulo().includes('Guardado'), 'no vuelve a «Guardado»');
+      igual((await db.getParte(p.id)).observaciones, 'tres');
+    });
+  } finally { await descartarDelMovil(p.id); }
+});
+
+prueba('guardar: al salir sin poder guardar se pregunta; «no» deja en el parte y «sí» sale', async () => {
+  const p = { ...borrador(ej.parteInfra()), id: crypto.randomUUID() };
+  await abrirParteEnApp(p);
+  try {
+    await conGuardadoRoto(async (roto, w) => {
+      const preguntas = [];
+      let respuestaSalir = false;
+      w.confirm = (t) => { preguntas.push(t); return respuestaSalir; };
+      const { m } = marco;
+      m.estado.parte.observaciones = 'sin guardar';
+      toca('[data-action="ir-inicio"]');
+      await esperar(() => preguntas.length === 1, 'no pregunta');
+      await new Promise((r) => setTimeout(r, 200));
+      igual([m.estado.vista, m.estado.parte && m.estado.parte.observaciones], ['parte', 'sin guardar'], 'se queda con lo escrito');
+      // «Guardar y salir»: también pregunta, y no dice que se ha guardado.
+      toca('[data-action="guardar-salir"]');
+      await esperar(() => preguntas.length === 2, '«Guardar y salir» no pregunta');
+      respuestaSalir = true;
+      toca('[data-action="guardar-salir"]');
+      await esperar(() => m.estado.vista === 'inicio', 'no sale');
+      cierto(!avisoToast().includes('Parte guardado'), 'dice «Parte guardado» sin serlo');
+      igual(m.estado.sinGuardar, false);
+      // Entre las pantallas del mismo parte no se pregunta: no se pierde nada.
+      m.estado.parte = p;
+      m.estado.trabajoIdx = 0;
+      m.estado.vista = 'parte';
+      await m.ir('trabajo');
+      igual([m.estado.vista, preguntas.length], ['trabajo', 3], 'del parte al trabajo');
+    });
+  } finally { await descartarDelMovil(p.id); }
+});
+
+prueba('guardar: si no se puede guardar el cierre, el parte sigue en borrador', async () => {
+  const p = { ...borrador(ej.parteInfra()), id: crypto.randomUUID(), usaExtras: false };
+  await abrirParteEnApp(p);
+  try {
+    await conGuardadoRoto(async (roto, w) => {
+      w.confirm = () => true;
+      roto.desde = 1;   // el guardado del principio va bien; el del cierre, no
+      toca('[data-action="cerrar-parte"]');
+      await esperar(() => roto.puestos >= 2, 'no llega a cerrar');
+      await new Promise((r) => setTimeout(r, 200));
+      const { estado } = marco.m;
+      igual([estado.vista, estado.parte.estado, estado.parte.cierre], ['parte', 'borrador', p.cierre || null]);
+      igual((await db.getParte(p.id)).estado, 'borrador');
+    });
+  } finally { await descartarDelMovil(p.id); }
+});
+
+prueba('guardar: con varias fotos, el parte se guarda tras cada una y un fallo no bloquea la pantalla', async () => {
+  const base = borrador(ej.parteInfra());
+  const p = { ...base, id: crypto.randomUUID(), trabajos: [{ ...base.trabajos[0], fotos: [] }] };
+  await abrirParteEnApp(p);
+  try {
+    const fotosMod = await marco.f.contentWindow.eval(`import(${JSON.stringify(new URL('./js/vista-trabajo.js', marco.f.contentWindow.location.href).href)})`);
+    const archivos = [];
+    for (let i = 0; i < 3; i++) archivos.push(new marco.f.contentWindow.File([await jpeg()], `f${i}.jpg`, { type: 'image/jpeg' }));
+    await conGuardadoRoto(async (roto) => {
+      const { m } = marco;
+      m.estado.trabajoIdx = 0;
+      await m.ir('trabajo');   // este guardado también falla: se sigue en el parte
+      roto.puestos = 0;
+      roto.desde = 2;          // se guardan las dos primeras; la tercera ya no cabe
+      const vistas = [];
+      await fotosMod.anadirFotos(archivos, { fase: 'antes', origen: 'galeria', trasCada: async (k) => { vistas.push(k); } });
+      igual(m.estado.procesando, '', 'la espera no se queda puesta');
+      igual(m.estado.parte.trabajos[0].fotos.length, 2, 'fotos en la pantalla');
+      igual(vistas, [0, 1], 'la que no se ha guardado sigue esperando');
+      cierto(/2 fotos añadidas/.test(avisoToast()), 'aviso: ' + avisoToast());
+      igual((await db.getParte(p.id)).trabajos[0].fotos.length, 2, 'fotos en el parte guardado');
+      igual((await db.fotosDeParte(p.id)).length, 2, 'la tercera no deja su archivo suelto');
+    });
+  } finally { await descartarDelMovil(p.id); }
+});
+
+prueba('guardar: el aviso «Sin guardar» no pasa al parte siguiente', async () => {
+  const p = { ...borrador(ej.parteInfra()), id: crypto.randomUUID() };
+  const otro = { ...borrador(ej.parteInfra()), id: crypto.randomUUID() };
+  await abrirParteEnApp(p);
+  try {
+    await conGuardadoRoto(async (roto, w) => {
+      const { m } = marco;
+      w.confirm = () => true;
+      escribirObs('uno');
+      await esperar(() => rotulo().includes('Sin guardar'), 'no avisa de que no se ha guardado');
+      toca('[data-action="borrar-parte"]');
+      await esperar(() => m.estado.vista === 'inicio', 'no se borra');
+      roto.si = false;
+      await abrirParteEnApp(otro);
+      igual([rotulo(), m.estado.sinGuardar], ['', false], 'el otro parte está bien guardado');
+      roto.si = true;
+      marco.f.contentDocument.getElementById('toast').textContent = '';
+      escribirObs('dos');
+      await esperar(() => /no hay espacio/i.test(avisoToast()), 'no avisa del fallo del otro parte');
+    });
+  } finally { await descartarDelMovil(p.id); await descartarDelMovil(otro.id); }
+});
+
+prueba('guardar: si el móvil corta la conexión con la base de datos, se abre otra', async () => {
+  const real = IDBDatabase.prototype.transaction;
+  let conexion = null;
+  IDBDatabase.prototype.transaction = function transaction(...a) { conexion = this; return real.apply(this, a); };
+  try {
+    await db.kvSet('prueba-conexion', 1);
+    conexion.close();
+    await db.kvSet('prueba-conexion', 2);
+    igual(await db.kvGet('prueba-conexion'), 2, 'cerrada a mano');
+    // Corte a media operación, como lo da el iPhone.
+    let cortes = 1;
+    IDBDatabase.prototype.transaction = function transaction(...a) {
+      if (cortes-- > 0) throw new DOMException('Connection to Indexed Database server lost', 'UnknownError');
+      return real.apply(this, a);
+    };
+    igual(await db.kvGet('prueba-conexion'), 2, 'conexión perdida');
+    // Si sigue fallando, da el error: no se queda dando vueltas.
+    cortes = 99;
+    await falla(() => db.kvGet('prueba-conexion'), 'fallo seguido');
+    igual(cortes, 97, 'solo se repite una vez');
+  } finally {
+    IDBDatabase.prototype.transaction = real;
+    await db.kvSet('prueba-conexion', null);
+  }
+});
+
+prueba('guardar: si el corte llega con la operación ya empezada, también se repite, y el error dice la causa', async () => {
+  const real = IDBObjectStore.prototype.put;
+  let cortes = 1;
+  let nombre = 'UnknownError';
+  // La petición falla de verdad (`add` de una clave que ya está); solo se le cambia el nombre al error.
+  IDBObjectStore.prototype.put = function put(v, k) {
+    if (k !== 'prueba-corte' || cortes-- <= 0) return real.call(this, v, k);
+    const req = this.add(v, k);
+    Object.defineProperty(req, 'error', { get: () => new DOMException('Error de prueba', nombre) });
+    return req;
+  };
+  try {
+    cortes = 0;
+    await db.kvSet('prueba-corte', 1);
+    cortes = 1;
+    await db.kvSet('prueba-corte', 2);
+    igual(await db.kvGet('prueba-corte'), 2, 'repetida');
+    nombre = 'QuotaExceededError';
+    cortes = 1;
+    let error = 'sin error';
+    try { await db.kvSet('prueba-corte', 3); } catch (e) { error = e && e.name; }
+    igual(error, 'QuotaExceededError', 'llega la causa');
+  } finally {
+    IDBObjectStore.prototype.put = real;
+    await db.kvSet('prueba-corte', null);
+  }
+});
+
+// ---------- no enviar ni crear dos veces (0.36.1) ----------
+
+/** Un parte INFRA cerrado, en su pantalla de envío y ya preparado, con la cola vacía. */
+async function enPantallaDeEnvio(fn, preparar = async () => {}) {
+  const { f, m, errores } = await appEnMarco();
+  const perfilAntes = await db.kvGet('perfil');
+  const colaAntes = await db.listarSalida();
+  for (const it of colaAntes) await db.borrarSalida(it.id);
+  await db.kvSet('perfil', perfilConToken());
+  const ve = await importarEnMarco('./js/vista-envio.js');
+  const p = { ...ej.parteInfra(), id: crypto.randomUUID(), estado: 'cerrado' };
+  const deEste = (ll) => ll.filter((x) => x.accion === 'enviar').map((x) => x.envioId);
+  try {
+    await abrirParteEnApp(p);
+    await preparar(p);
+    await m.ir('envio');
+    await esperar(() => m.estado.envio && m.estado.envio.listo, 'no se prepara el envío');
+    await fn({ p, m, ve, deEste, w: f.contentWindow });
+    if (errores.length) throw new Error('errores en la app: ' + errores.splice(0).join(' | '));
+  } finally {
+    m.estado.parte = null;
+    m.estado.enviarSolo = null;
+    await pausa(200);   // que acabe lo que quede a medias, para no estropear la prueba siguiente
+    errores.splice(0);
+    await descartarDelMovil(p.id);
+    for (const it of await db.listarSalida()) await db.borrarSalida(it.id);
+    for (const it of colaAntes) await db.putSalida(it);
+    await db.kvSet('perfil', perfilAntes);
+  }
+}
+const importarEnMarco = (ruta) => marco.f.contentWindow.eval(`import(${JSON.stringify(new URL(ruta, marco.f.contentWindow.location.href).href)})`);
+const pausa = (ms) => new Promise((r) => setTimeout(r, ms));
+
+prueba('una vez: dos toques en «Enviar a la oficina» son un solo envío', () => enPantallaDeEnvio(async ({ p, m, ve, deEste }) => {
+  const enviados = await conServidorFalso(async (ll) => {
+    toca('[data-action="enviar"]');
+    const b = m.app.querySelector('[data-action="enviar"]');
+    cierto(b.disabled && b.textContent === 'Enviando…', `el botón sigue activo: «${b.textContent}»`);
+    cierto(m.app.querySelector('[data-action="descartar-parte"]').disabled, 'mientras tanto no se puede descartar');
+    await Promise.all([ve.enviarServidor(), ve.enviarServidor()]);
+    await esperar(() => m.estado.parte.estado === 'enviado', 'no llega');
+    await pausa(200);
+    return deEste(ll);
+  });
+  igual(enviados.length, 1, 'peticiones');
+  igual([(await db.getParte(p.id)).envios.length, (await db.listarSalida()).length], [1, 0], 'envíos y cola');
+}));
+
+prueba('una vez: salir a Inicio nada más pulsar Enviar deja el parte «en cola», y al volver no se manda otro', () => enPantallaDeEnvio(async ({ p, m, w }) => {
+  const real = w.fetch;
+  w.fetch = async (url, op) => (String(url).startsWith(SERVIDOR_URL) ? respuesta({ ok: false, error: 'Rechazado de prueba.' }) : real.call(w, url, op));
+  try {
+    toca('[data-action="enviar"]');
+    await m.ir('inicio');
+    const lista = async () => (await db.listarSalida()).length;
+    for (let i = 0; i < 100 && !(await lista()); i++) await pausa(50);
+    for (let i = 0; i < 100 && !(await db.getParte(p.id)).errorEnvio; i++) await pausa(50);
+    const g = await db.getParte(p.id);
+    igual([g.estado, g.errorEnvio, await lista()], ['en-cola', 'Rechazado de prueba.', 1]);
+    await esperar(() => m.estado.lista.some((x) => x.id === p.id && x.estado === 'en-cola'), 'Inicio no se entera');
+  } finally { w.fetch = real; }
+}));
+
+prueba('una vez: un parte cerrado que ya estaba en la cola usa el mismo envío', () => enPantallaDeEnvio(async ({ p, m, deEste }) => {
+  const id = crypto.randomUUID();
+  await db.putSalida({ id, parteId: p.id, creado: '2026-10-14T10:00:00+02:00', datos: { ref: p.ref, asunto: 'x', cuerpo: '', archivos: [] } });
+  const enviados = await conServidorFalso(async (ll) => {
+    toca('[data-action="enviar"]');
+    await esperar(() => m.estado.parte.estado === 'enviado', 'no llega');
+    return deEste(ll);
+  });
+  igual(enviados, [id]);
+  igual((await db.listarSalida()).length, 0, 'cola vacía');
+}));
+
+prueba('una vez: si ya había llegado a la oficina, no se vuelve a mandar', () => enPantallaDeEnvio(async ({ p, m, deEste }) => {
+  await db.putParte({ ...p, estado: 'enviado', recibido: '2026-10-14T10:01:00+02:00' });   // lo ha enviado el service worker
+  const enviados = await conServidorFalso(async (ll) => {
+    toca('[data-action="enviar"]');
+    await esperar(() => m.estado.parte.estado === 'enviado', 'no se entera');
+    return deEste(ll);
+  });
+  igual([enviados.length, (await db.listarSalida()).length], [0, 0]);
+}));
+
+prueba('una vez: si no se puede meter en la cola se avisa, y se puede volver a intentar', () => enPantallaDeEnvio(async ({ p, m, w, deEste }) => {
+  const real = w.IDBObjectStore.prototype.put;
+  w.IDBObjectStore.prototype.put = function put(...a) {
+    if (this.name === 'salida') throw new w.DOMException('Sin espacio', 'QuotaExceededError');
+    return real.apply(this, a);
+  };
+  const enviados = await conServidorFalso(async (ll) => {
+    try {
+      toca('[data-action="enviar"]');
+      await esperar(() => /no hay espacio/i.test(avisoToast()), 'no avisa');
+      await esperar(() => m.app.querySelector('[data-action="enviar"]').textContent === 'Enviar a la oficina', 'el botón no vuelve');
+      igual(m.estado.parte.estado, 'cerrado');
+      igual((await db.getParte(p.id)).estado, 'cerrado');
+    } finally { w.IDBObjectStore.prototype.put = real; }
+    toca('[data-action="enviar"]');
+    await esperar(() => m.estado.parte.estado === 'enviado', 'el segundo intento no sale');
+    return deEste(ll);
+  });
+  igual(enviados.length, 1);
+}));
+
+prueba('una vez: una sincronización a mitad no deja el parte en «Preparando…»', () => enPantallaDeEnvio(async ({ m }) => {
+  m.ir('envio');
+  await esperar(() => m.estado.envio && !m.estado.envio.listo, 'no vuelve a preparar');
+  await m.refrescarVista();   // lo que hace al acabar de enviar otro parte
+  await esperar(() => m.estado.envio && m.estado.envio.listo, 'se queda en «Preparando…»', 5000);
+  igual(m.app.querySelector('[data-action="enviar"]').textContent, 'Enviar a la oficina');
+}));
+
+prueba('una vez: mandado por Gmail queda «enviado» aunque se sincronice con Gmail abierto', () => enPantallaDeEnvio(async ({ p, m, w }) => {
+  await db.putSalida({ id: crypto.randomUUID(), parteId: p.id, creado: '2026-10-14T10:00:00+02:00', datos: { ref: p.ref, archivos: [] } });
+  w.confirm = () => true;
+  const nav = w.Navigator.prototype;
+  const antes = ['canShare', 'share'].map((k) => [k, Object.getOwnPropertyDescriptor(nav, k)]);
+  const pon = (k, value) => Object.defineProperty(nav, k, { value, configurable: true, writable: true });
+  pon('canShare', () => true);
+  pon('share', async () => { await m.refrescarVista(); });
+  try {
+    toca('[data-action="enviar-gmail"]');
+    await esperar(() => m.app.textContent.includes('Enviado por Gmail'), 'no queda enviado');
+    await pausa(100);
+    const g = await db.getParte(p.id);
+    igual([g.estado, g.porGmail, (await db.listarSalida()).map((x) => [x.parteId === p.id, x.creado, x.datos.ref])], ['enviado', true, []]);
+  } finally {
+    for (const [k, d] of antes) if (d) Object.defineProperty(nav, k, d); else delete nav[k];
+  }
+}));
+
+prueba('una vez: dos toques al crear un parte hacen un borrador y gastan un número', async () => {
+  const { f, m, errores } = await appEnMarco();
+  f.contentWindow.confirm = () => true;
+  const contador = async (prefijo) => (await db.kvGet(modelo.claveContador(prefijo))) || 0;
+  const ids = async () => (await db.listarPartes()).map((x) => x.id);
+  const antes = await ids();
+  try {
+    // Dresina: se crea sin preguntar si se copia el anterior.
+    const n = await contador('DRE');
+    await pantalla((e) => { e.eligeMaquina = true; });
+    const dresina = [...m.app.querySelectorAll('[data-action="elegir-maquina"]')].find((x) => /dresina/i.test(x.textContent));
+    dresina.click();
+    dresina.click();
+    await esperar(() => m.estado.vista === 'parte', 'no se crea');
+    await pausa(300);
+    igual([(await ids()).length - antes.length, await contador('DRE') - n], [1, 1], 'un borrador y un número');
+    if (errores.length) throw new Error(errores.splice(0).join(' | '));
+    // Y se puede crear otro después.
+    await m.ir('inicio');
+    await f.contentWindow.moduloInicio.nuevoParte('MAQUINARIA', { descripcion: 'Dresina prueba', uic: '0', trabajo: '', parte: 'dresina' });
+    igual((await ids()).length - antes.length, 2, 'el siguiente');
+  } finally {
+    m.estado.parte = null;
+    for (const id of await ids()) if (!antes.includes(id)) await db.borrarParte(id);
+  }
+});
+
+// ---------- una sola corrección por revisión (0.36.1) ----------
+
+prueba('corrección: cuál se corrige y con qué número', () => {
+  const de = (id, rev, estado, rectifica = null, mas = {}) => ({ id, tipo: 'INFRA', ref: 'INF-0007', rev, estado, rectificaA: rectifica && { id: rectifica }, ...mas });
+  const r = (partes, p) => { const x = modelo.correccionDe(partes, p); return [x.empezada && x.empezada.id, x.ultima.id, x.rev]; };
+  const a = de('a', 1, 'enviado');
+  igual(r([a], a), [null, 'a', 2], 'la primera');
+  igual(r([], a), [null, 'a', 2], 'aunque no salga en la lista');
+  igual(r([a, de('b', 2, 'borrador', 'a')], a), ['b', 'a', 2], 'ya empezada');
+  for (const e of ['cerrado', 'en-cola', 'enviado']) igual(r([a, de('b', 2, e, 'a')], a), [null, 'b', 3], `hay una posterior: ${e}`);
+  igual(r([a, de('b', 2, 'enviado', 'a'), de('c', 3, 'borrador', 'b')], a), ['c', 'b', 3], 'empezada desde la última');
+  // De versiones anteriores: dos «rev. 2» del mismo parte. Se parte de la que se cerró después.
+  igual(r([a, de('c', 2, 'enviado', 'a', { cierre: '2026-10-15T09:00:00+02:00' }), de('b', 2, 'enviado', 'a', { cierre: '2026-10-14T09:00:00+02:00' })], a), [null, 'c', 3], 'dos rev. 2');
+  igual(r([a, de('b', 2, 'enviado', 'a'), de('c', 2, 'borrador', 'a')], a), ['c', 'b', 3], 'la empezada no repite número');
+  // Falta la del medio en el móvil: sigue siendo el mismo parte.
+  igual(r([a, de('c', 3, 'enviado', 'b')], a), [null, 'c', 4], 'cadena rota');
+  // Otros partes: otro número, otro tipo, u otro parte con el número repetido (doble toque hasta la 0.36.0).
+  igual(r([a, { ...de('x', 5, 'enviado', 'y'), ref: 'INF-0008' }, { ...de('z', 5, 'enviado', 'y'), tipo: 'SUPER' }], a), [null, 'a', 2]);
+  igual(r([a, de('g', 1, 'enviado'), de('h', 2, 'borrador', 'g')], a), [null, 'a', 3], 'un gemelo no se confunde con este');
+  igual(r([a, de('g', 1, 'enviado'), de('h', 2, 'enviado', 'g')], a), [null, 'a', 3], 'ni se repite su revisión');
+  igual(r([de('g', 1, 'borrador'), de('b', 2, 'enviado', 'a')], de('b', 2, 'enviado', 'a')), [null, 'b', 3], 'sin el original en el móvil, un parte sin enviar con el mismo número no es su corrección');
+});
+
+/** Un parte enviado con sus fotos, abierto en su pantalla. Al acabar quita todo lo que tenga su número. */
+async function conEnviado(fn) {
+  const { f, m, errores } = await appEnMarco();
+  const w = f.contentWindow;
+  const preguntas = [];
+  const confirmar = w.confirm;
+  w.confirm = (t) => { preguntas.push(t); return true; };
+  const ref = `INF-T${String(Math.random()).slice(2, 8)}`;
+  const original = { ...infra(), ref, estado: 'enviado', cierre: '2026-10-14T10:00:00+02:00', recibido: '2026-10-14T10:05:00+02:00' };
+  const familia = async () => (await db.listarPartes()).filter((x) => x.ref === ref);
+  const abrir = async (p) => { const g = await db.getParte(p.id); await pantalla((e) => { e.vista = 'envio'; e.parte = g; e.perfil = perfilConToken(); }); };
+  try {
+    const nFotos = await abrirParteEnApp(original);
+    await abrir(original);
+    f.contentDocument.getElementById('toast').textContent = '';
+    await fn({ original, familia, abrir, m, w, preguntas, nFotos });
+    if (errores.length) throw new Error('errores en la app: ' + errores.splice(0).join(' | '));
+  } finally {
+    await pausa(200);
+    errores.splice(0);
+    w.confirm = confirmar;
+    m.estado.vista = 'inicio';
+    m.estado.parte = null;
+    for (const x of await familia()) await descartarDelMovil(x.id);
+  }
+}
+
+prueba('corrección: corregir dos veces la rev. 1 abre el mismo borrador, y avisa', () => conEnviado(async ({ original, familia, abrir, m, preguntas }) => {
+  toca('[data-action="corregir"]');
+  await esperar(() => m.estado.vista === 'parte', 'no abre la corrección');
+  const id = m.estado.parte.id;
+  escribirObs('cambio de la corrección');
+  await m.ir('inicio');
+  await abrir(original);
+  toca('[data-action="corregir"]');
+  await esperar(() => m.estado.vista === 'parte', 'no abre la empezada');
+  igual([m.estado.parte.id, m.estado.parte.observaciones, m.estado.parte.rev], [id, 'cambio de la corrección', 2]);
+  igual((await familia()).length, 2, 'original y una corrección');
+  igual(preguntas.length, 1, 'no pregunta si crear otra');
+  cierto(/ya ten[ií]as empezada/i.test(avisoToast()), `no avisa: «${avisoToast()}»`);
+}));
+
+prueba('corrección: con la rev. 2 enviada, corregir la rev. 1 parte de la 2 y hace la 3', () => conEnviado(async ({ original, familia, abrir, m, preguntas }) => {
+  toca('[data-action="corregir"]');
+  await esperar(() => m.estado.vista === 'parte', 'no abre la rev. 2');
+  const r2 = m.estado.parte;
+  await m.ir('inicio');
+  await db.putParte({ ...r2, observaciones: 'lo de la rev. 2', estado: 'enviado', cierre: '2026-10-15T10:00:00+02:00' });
+  await abrir(original);
+  toca('[data-action="corregir"]');
+  await esperar(() => m.estado.vista === 'parte', 'no abre la rev. 3');
+  const n = m.estado.parte;
+  igual([n.rev, n.observaciones, n.rectificaA], [3, 'lo de la rev. 2', { id: r2.id, rev: 2, cierre: '2026-10-15T10:00:00+02:00' }]);
+  cierto(/rev\. 2/.test(preguntas[1]), `la pregunta no dice que se parte de la rev. 2: «${preguntas[1]}»`);
+  igual((await db.fotosDeParte(n.id)).length, (await db.fotosDeParte(r2.id)).length, 'fotos de la rev. 2');
+  igual((await familia()).length, 3);
+}));
+
+prueba('corrección: dos toques en «Corregir» hacen una sola copia', () => conEnviado(async ({ familia, m, nFotos }) => {
+  const b = m.app.querySelector('[data-action="corregir"]');
+  b.click();
+  b.click();
+  await esperar(() => m.estado.vista === 'parte', 'no abre la corrección');
+  await pausa(400);
+  const [n, ...mas] = (await familia()).filter((x) => x.rev > 1);
+  igual([mas.length, (await db.fotosDeParte(n.id)).length], [0, nFotos]);
+}));
+
+prueba('corrección: si no caben las fotos en el móvil, avisa, no deja restos y se puede repetir', () => conEnviado(async ({ original, familia, m, w, nFotos }) => {
+  cierto(nFotos > 1, 'la prueba necesita dos fotos');
+  const cuantas = () => new Promise((res, rej) => {
+    const ab = indexedDB.open('partes-lav');
+    ab.onerror = () => rej(ab.error);
+    ab.onsuccess = () => {
+      const q = ab.result.transaction('fotos').objectStore('fotos').count();
+      q.onsuccess = () => { ab.result.close(); res(q.result); };
+    };
+  });
+  const antes = await cuantas();
+  const real = w.IDBObjectStore.prototype.put;
+  let puestas = 0;
+  w.IDBObjectStore.prototype.put = function put(...a) {
+    if (this.name === 'fotos' && ++puestas > 1) throw new w.DOMException('Sin espacio', 'QuotaExceededError');
+    return real.apply(this, a);
+  };
+  try {
+    toca('[data-action="corregir"]');
+    await esperar(() => /no hay espacio/i.test(avisoToast()), 'no avisa');
+    await pausa(200);
+  } finally { w.IDBObjectStore.prototype.put = real; }
+  igual([m.estado.vista, m.estado.parte.id, (await familia()).length, await cuantas()], ['envio', original.id, 1, antes], 'sigue en el original, sin restos');
+  toca('[data-action="corregir"]');
+  await esperar(() => m.estado.vista === 'parte', 'no deja repetir');
+  igual((await db.fotosDeParte(m.estado.parte.id)).length, nFotos);
+}));
+
+// ---------- volver a entrar sin cerrar sesión (0.36.1) ----------
+
+const SESION = 'Sesión no válida. Vuelve a entrar.';
+
+prueba('sesión: la app reconoce el rechazo del servidor (mismo texto que en Code.gs) y no lo confunde con otros', async () => {
+  const { api, SESION_NO_VALIDA } = await import('../js/servidor.js');
+  const gs = await fetch('../servidor/Code.gs', { cache: 'no-store' }).then((r) => r.text());
+  igual(SESION_NO_VALIDA, /const SESION_NO_VALIDA = '([^']+)'/.exec(gs)[1]);
+  const error = async (falso) => { try { await conFetch(falso, () => api('config', { token: 'x' }, { intentos: 1 })); } catch (e) { return [Boolean(e.sesion), Boolean(e.red)]; } return 'sin error'; };
+  igual(await error(async () => respuesta({ ok: false, error: SESION })), [true, false]);
+  igual(await error(async () => respuesta({ ok: false, error: 'PIN incorrecto.' })), [false, false]);
+  igual(await error(async () => { throw new TypeError('sin red'); }), [false, true]);
+});
+
+/**
+ * Un parte en la cola y un borrador, en un móvil cuya sesión ya no vale para el servidor. `srv.pin` es el PIN
+ * bueno; `srv.enviar`, para cambiar lo que contesta a un envío.
+ */
+async function conSesionCaducada(fn, { cola = {}, parte = {} } = {}) {
+  const { f, m, errores } = await appEnMarco();
+  const w = f.contentWindow;
+  const real = w.fetch;
+  const guardado = {};
+  for (const k of ['perfil', 'config', 'intentosPin', 'fallos']) guardado[k] = await db.kvGet(k);
+  const colaAntes = await db.listarSalida();
+  for (const it of colaAntes) await db.borrarSalida(it.id);
+  const perfil = { ...perfilEjemplo(), token: 'token-viejo' };
+  const envioId = crypto.randomUUID();
+  const p = { ...ej.parteInfra(), id: crypto.randomUUID(), estado: 'en-cola', enCola: util.isoLocal(), ...parte };
+  const b = { ...borrador(ej.parteSuper()), id: crypto.randomUUID() };
+  const srv = { pin: '4827', llamadas: [], red: true, enviar: null };
+  w.fetch = async (url, op) => {
+    if (!String(url).startsWith(SERVIDOR_URL)) return real.call(w, url, op);
+    const d = JSON.parse(op.body);
+    srv.llamadas.push(d);
+    if (!srv.red) throw new TypeError('sin red');
+    if (d.accion === 'login') return respuesta(d.pin === srv.pin ? { ok: true, token: 'token-nuevo', estado: 'activo', nombre: 'Ana Prueba' } : { ok: false, error: 'PIN incorrecto.' });
+    if (d.accion === 'enviar' && srv.enviar) await srv.enviar(d);
+    if (d.token !== 'token-nuevo') return respuesta({ ok: false, error: SESION });
+    if (d.accion === 'config') return respuesta({ ok: true, config: ej.config, estado: 'activo' });
+    return respuesta({ ok: true, recibido: '2026-10-27T10:01:00+01:00', incidencias: [] });
+  };
+  const deEnvio = (token) => srv.llamadas.filter((x) => x.accion === 'enviar' && (!token || x.token === token)).map((x) => x.envioId);
+  const entrar = async (pin) => {
+    const form = m.app.querySelector('form[data-form="reentrar"]');
+    form.pin.value = pin;
+    f.contentDocument.getElementById('toast').textContent = '';
+    form.requestSubmit();
+  };
+  try {
+    await db.kvSet('perfil', perfil);
+    await db.kvSet('fallos', []);
+    for (const x of p.trabajos.flatMap((t) => t.fotos)) await db.putFoto({ id: x.id, parteId: p.id, blob: await jpeg() });
+    await db.putParte(p);
+    await db.putParte(b);
+    await db.putSalida({ id: envioId, parteId: p.id, creado: '2026-10-14T10:00:00+02:00', datos: { ref: p.ref, archivos: [] }, ...cola });
+    await pantalla((e) => { e.perfil = perfil; });
+    await fn({ p, b, m, w, srv, envioId, deEnvio, entrar });
+    if (errores.length) throw new Error('errores en la app: ' + errores.splice(0).join(' | '));
+  } finally {
+    await pausa(300);
+    errores.splice(0);
+    w.fetch = real;
+    m.estado.vista = 'inicio';
+    m.estado.parte = null;
+    m.estado.perfil = perfilEjemplo();
+    await descartarDelMovil(p.id);
+    await descartarDelMovil(b.id);
+    for (const it of await db.listarSalida()) await db.borrarSalida(it.id);
+    for (const it of colaAntes) await db.putSalida(it);
+    for (const [k, v] of Object.entries(guardado)) await db.kvSet(k, v === undefined ? null : v);
+  }
+}
+const botonEntrar = () => marco.m.app.querySelector('[data-action="volver-entrar"]');
+
+prueba('sesión: aviso en Inicio, PIN (el nuevo) y se envía con el mismo identificador, sin perder nada', () => conSesionCaducada(async ({ p, b, m, w, srv, envioId, deEnvio, entrar }) => {
+  await m.sincronizar();
+  await esperar(botonEntrar, 'no sale el aviso');
+  cierto(m.app.textContent.includes('Tu sesión ha caducado'), 'falta el texto del aviso');
+  cierto(!m.app.querySelector('[data-action="enviar-pendientes"]'), '«Enviar ahora» no sirve de nada sin sesión');
+  toca('[data-action="volver-entrar"]');
+  await esperar(() => m.app.querySelector('form[data-form="reentrar"]'), 'no se abre la pantalla');
+  cierto(m.app.textContent.includes('ana@ejemplo.test') && !m.app.querySelector('input[name="email"]'), 'el correo va fijo');
+  cierto(m.app.querySelector('[data-action="olvido-pin"]'), 'falta «He olvidado el PIN»');
+
+  const intacto = async (cuando) => {
+    igual([m.estado.vista, (await db.kvGet('perfil')).token, (await db.listarSalida()).map((x) => x.id)], ['reentrar', 'token-viejo', [envioId]], cuando);
+    igual([(await db.getParte(p.id)).estado, (await db.getParte(b.id)).estado], ['en-cola', 'borrador'], cuando);
+  };
+  await entrar('1111');
+  await esperar(() => /PIN incorrecto/.test(avisoToast()), 'no dice que el PIN está mal');
+  await intacto('PIN mal');
+  igual(m.app.querySelector('form[data-form="reentrar"]').pin.value, '', 'se vacía para repetir');
+  // Sin red.
+  srv.red = false;
+  Object.defineProperty(w.navigator, 'onLine', { value: false, configurable: true });
+  try {
+    await entrar('4827');
+    await esperar(() => /Sin conexi[oó]n/.test(avisoToast()), 'no dice que no hay conexión');
+    await intacto('sin red');
+  } finally { delete w.navigator.onLine; srv.red = true; }
+
+  await entrar('4827');
+  for (let i = 0; i < 200 && (await db.getParte(p.id)).estado !== 'enviado'; i++) await pausa(50);
+  igual([(await db.getParte(p.id)).estado, (await db.listarSalida()).length, deEnvio('token-nuevo')], ['enviado', 0, [envioId]]);
+  igual((await db.getParte(b.id)).estado, 'borrador', 'el borrador sigue');
+  const g = await db.kvGet('perfil');
+  const { hashPin } = await moduloDelMarco('./js/vista-acceso.js');
+  igual([g.token, g.email, g.capataz, g.pin.hash], ['token-nuevo', 'ana@ejemplo.test', 'Ana Prueba', await hashPin('4827', g.pin.salt, g.pin.iter)], 'perfil');
+  await esperar(() => m.estado.vista === 'inicio' && !botonEntrar(), 'el aviso no se quita');
+}));
+
+prueba('sesión: si el rechazo llegó en segundo plano (sw.js), avisa en Inicio y en el parte, y se vuelve a él', () => conSesionCaducada(async ({ p, m, srv, envioId, deEnvio, entrar }) => {
+  await m.ir('inicio');
+  cierto(botonEntrar(), 'no avisa en Inicio');
+  igual(srv.llamadas.length, 0, 'sin preguntar al servidor');
+  toca(`[data-action="abrir"][data-id="${p.id}"]`);
+  await esperar(() => m.estado.vista === 'envio' && botonEntrar(), 'no avisa en el parte');
+  cierto(!m.app.querySelector('[data-action="reintentar-salida"]'), '«Intentarlo ahora» no sirve de nada sin sesión');
+  toca('[data-action="volver-entrar"]');
+  await esperar(() => m.estado.vista === 'reentrar', 'no se abre la pantalla');
+  await entrar('4827');
+  await esperar(() => m.estado.vista === 'envio' && m.app.textContent.includes('Recibido en la oficina'), 'no vuelve al parte enviado');
+  igual([m.estado.parte.id, deEnvio()], [p.id, [envioId]]);
+}, { cola: { error: SESION, intentos: 1 }, parte: { errorEnvio: SESION } }));
+
+prueba('sesión: al entrar, lo pendiente se pide también en segundo plano, por si se va la cobertura', () => conSesionCaducada(async ({ m, w, entrar }) => {
+  const pedidos = [];
+  const real = w.SyncManager.prototype.register;
+  w.SyncManager.prototype.register = async (t) => { pedidos.push(t); };
+  try {
+    await m.ir('reentrar');
+    await entrar('4827');
+    await esperar(() => m.estado.vista === 'inicio', 'no entra');
+    await esperar(() => pedidos.length, 'no se pide');
+    pedidos.length = 0;
+    const { terminarAcceso } = await moduloDelMarco('./js/vista-acceso.js');
+    await terminarAcceso({ token: 'token-nuevo', estado: 'activo', nombre: 'Ana Prueba' }, 'ana@ejemplo.test', '4827');
+    await esperar(() => pedidos.length, 'no se pide tras «He olvidado el PIN»');
+    igual(pedidos, ['partes-salida']);
+  } finally { w.SyncManager.prototype.register = real; }
+}));
+
+prueba('sesión: si aún se estaba enviando con la sesión vieja, al entrar se manda igual', () => conSesionCaducada(async ({ p, m, srv, envioId, deEnvio, entrar }) => {
+  let soltar;
+  srv.enviar = (d) => (d.token === 'token-viejo' ? new Promise((r) => { soltar = r; }) : null);
+  const { procesarSalida } = await moduloDelMarco('./js/salida.js');
+  const vieja = procesarSalida();
+  for (let i = 0; i < 100 && !soltar; i++) await pausa(20);
+  await m.ir('reentrar');
+  await entrar('4827');
+  await esperar(() => m.estado.vista === 'inicio', 'no entra');
+  await pausa(300);
+  soltar();
+  await vieja;
+  for (let i = 0; i < 100 && (await db.getParte(p.id)).estado !== 'enviado'; i++) await pausa(50);
+  igual([(await db.getParte(p.id)).estado, deEnvio('token-nuevo'), (await db.listarSalida()).length], ['enviado', [envioId], 0]);
+  await esperar(() => !botonEntrar(), 'el aviso no se quita');
+}));
+
+prueba('sesión: si el móvil no puede guardar la sesión nueva, avisa y sigue como estaba', () => conSesionCaducada(async ({ m, w, envioId, entrar }) => {
+  await m.ir('reentrar');
+  const real = w.IDBObjectStore.prototype.put;
+  w.IDBObjectStore.prototype.put = function put(...a) {
+    if (this.name === 'kv' && a[1] === 'perfil') throw new w.DOMException('Sin espacio', 'QuotaExceededError');
+    return real.apply(this, a);
+  };
+  try {
+    await entrar('4827');
+    await esperar(() => /no hay espacio/i.test(avisoToast()), 'no avisa');
+  } finally { w.IDBObjectStore.prototype.put = real; }
+  igual([m.estado.vista, m.estado.perfil.token, (await db.kvGet('perfil')).token, (await db.listarSalida()).map((x) => x.id)], ['reentrar', 'token-viejo', 'token-viejo', [envioId]]);
+}));
+
+prueba('sesión: con «He olvidado el PIN» también se quita el aviso, y desde el PIN no se puede saltar la entrada', () => conSesionCaducada(async ({ p, m }) => {
+  await m.ir('pin');
+  toca('[data-action="olvido-pin"]');
+  await esperar(() => m.estado.vista === 'rec-email', 'no abre «PIN nuevo»');
+  igual(m.app.querySelector('.btn-volver').dataset.vista, 'pin', '«Atrás» vuelve al PIN, no dentro de la app');
+  const { terminarAcceso } = await moduloDelMarco('./js/vista-acceso.js');
+  await terminarAcceso({ token: 'token-nuevo', estado: 'activo', nombre: 'Ana Prueba' }, 'ana@ejemplo.test', '4827');
+  cierto(!botonEntrar(), 'sigue el aviso');
+  for (let i = 0; i < 100 && (await db.getParte(p.id)).estado !== 'enviado'; i++) await pausa(50);
+  igual((await db.getParte(p.id)).estado, 'enviado');
+}, { cola: { error: SESION, intentos: 1 }, parte: { errorEnvio: SESION } }));
 
 // ---------- ejecutar ----------
 

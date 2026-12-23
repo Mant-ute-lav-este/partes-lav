@@ -3,7 +3,7 @@
 // (pasos para compartir desde WhatsApp). En cualquier otro caso se abre el selector como siempre.
 
 import { esc, FORMATO1 } from './util.js';
-import { estado, render, guardarYa } from './estado.js';
+import { estado, render, guardarSiPuede } from './estado.js';
 import { fasesFoto, modoOrigen, esAndroid, esInstalada, crearPase, borrarPase } from './compartidas.js';
 
 /** Abre el selector de fotos del móvil para la foto pendiente (hay que llamarlo en un toque del usuario). */
@@ -42,7 +42,7 @@ export async function origenFotoWhatsapp() {
   o.paso = 'whatsapp';
   o.anadidas = false;
   render();
-  await guardarYa();
+  if (!await guardarSiPuede()) { o.paso = 'elige'; render(); return; }   // al compartir se recarga la app: se perdería
   const t = !o.pendiente.formato && p.trabajos ? p.trabajos[estado.trabajoIdx] : null;
   if (!o.pendiente.formato && !t) return;
   await crearPase(o.pendiente.formato

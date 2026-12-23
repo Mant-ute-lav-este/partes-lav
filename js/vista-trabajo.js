@@ -11,7 +11,7 @@ import { esc, uuid, isoLocal, toast, fmtFecha, normaliza, FORMATO1, MAX_FORMATO1
 import { faltasTrabajo, listaAparatos, unirAparatos, pkDeAparatos } from './validaciones.js';
 import { FASES, LINEAS, MOTIVOS_NO_REALIZADO, MOTIVOS_SIN_FOTOS, MOTIVOS_SIN_TRABAJOS, nuevoCaso, trabajoNuevo, esImpreso } from './modelo.js';
 import { vCasoHer } from './vista-herbicida.js';
-import { app, estado, urls, ir, render, guardarYa, guardarPronto, motivosCfg, catalogo, equiposCfg } from './estado.js';
+import { app, estado, urls, ir, render, guardarYa, guardarSiPuede, guardarPronto, motivosCfg, catalogo, equiposCfg } from './estado.js';
 import { cabeceraParte, campo, campoHora, campoPk, radio, casillasVias } from './campos.js';
 import { vOrigenFoto } from './vista-origen-foto.js';
 
@@ -438,7 +438,9 @@ export function textoErrorFoto(e, file) {
 /**
  * Añade fotos al trabajo actual o, con `formato: true`, al formato 1 del parte (SUPER).
  * Las del formato salen más grandes (se lee letra a mano) y hay un máximo.
- * `trasCada(k)`, si se da, se llama después de cada archivo (se haya podido usar o no).
+ * El parte se guarda con cada foto: si el móvil cierra la app a medias, las ya hechas no se pierden.
+ * `trasCada(k)`, si se da, se llama después de cada archivo, se haya podido usar o no, salvo que no
+ * se haya podido guardar en el móvil.
  */
 export async function anadirFotos(archivos, { fase, origen, formato = false, trasCada = null }) {
   const p = estado.parte;
@@ -457,12 +459,14 @@ export async function anadirFotos(archivos, { fase, origen, formato = false, tra
   for (const [k, file] of files.entries()) {
     estado.procesando = files.length > 1 ? `Preparando foto ${k + 1} de ${files.length}…` : 'Preparando foto…';
     render();
+    let id = null;   // desde que se empieza a guardar
+    let guardada = true;
     try {
       const etiqueta = formato ? FORMATO1.toUpperCase() : etiquetaFoto(t);
       const r = await procesarFoto(file, formato
         ? { origen, fase: 'formato', faseTxt: FORMATO1.toUpperCase(), etiqueta, ref: p.ref, ladoMax: LADO_FORMATO1, calidad: 0.85 }
         : { origen, fase, etiqueta, ref: p.tipo === 'INCIDENCIA' ? '' : p.ref, ...(esImpreso(fase) ? { ladoMax: LADO_FORMATO1, calidad: 0.85 } : {}), ...(p.tipo === 'HERBICIDA' ? { ladoMax: LADO_HERBICIDA, calidad: CALIDAD_HERBICIDA } : {}) });
-      const id = uuid();
+      id = uuid();
       await db.putFoto({ id, parteId: p.id, blob: r.blob });
       const meta = {
         id, origen, etiqueta, fechaFoto: r.fechaFoto, fuenteFecha: r.fuenteFecha,
@@ -470,17 +474,26 @@ export async function anadirFotos(archivos, { fase, origen, formato = false, tra
       };
       if (formato) p.formato1.push(meta);
       else t.fotos.push({ ...meta, fase });
+      await guardarYa();
       ok++;
     } catch (e) {
       console.error(e);
+      if (id) {
+        guardada = false;
+        if (formato) p.formato1 = p.formato1.filter((x) => x.id !== id);
+        else t.fotos = t.fotos.filter((x) => x.id !== id);
+        await db.borrarFoto(id).catch(() => {});
+      }
       registrarFallo('foto', detalleFalloFoto(e, file));
       fallos.push(textoErrorFoto(e, file));
     }
-    if (trasCada) await trasCada(k);
+    if (trasCada && guardada) {
+      try { await trasCada(k); } catch (e) { registrarFallo('compartir', e && e.message); }
+    }
   }
   if (sobran) fallos.push(`Solo caben ${MAX_FORMATO1} fotos del ${FORMATO1.toLowerCase()}: ${sobran === 1 ? 'una no se ha añadido' : `${sobran} no se han añadido`}.`);
   estado.procesando = '';
-  await guardarYa();
+  if (estado.sinGuardar) await guardarSiPuede({ repetido: true });   // sin la foto que no cabía, puede que sí
   render();
   const hechas = ok === 1 ? 'Foto añadida' : `${ok} fotos añadidas`;
   if (fallos.length) {
@@ -498,7 +511,7 @@ export async function borrarFoto(id) {
   await db.borrarFoto(id);
   if (urls.has(id)) { URL.revokeObjectURL(urls.get(id)); urls.delete(id); }
   estado.fotoVista = null;
-  await guardarYa();
+  await guardarSiPuede();
   render();
 }
 

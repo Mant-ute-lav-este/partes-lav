@@ -4,7 +4,7 @@
 import * as db from './db.js';
 import { esc, uuid, isoLocal, toast, MAX_DRP, MAX_DRP_BYTES } from './util.js';
 import { admitirDrp, textoMotivoDrp, leerNombreDrp, tamTexto } from './drp.js';
-import { estado, render, guardarYa } from './estado.js';
+import { estado, render, guardarSiPuede } from './estado.js';
 
 /** `bateadora` falso: se cambió la máquina con DRP ya añadidos; se enseñan solo para poder quitarlos. */
 export function seccionDrp(p, bateadora = true) {
@@ -44,7 +44,7 @@ export async function anadirDrp(archivos) {
     }
     p.drp.push({ id, nombre: f.name, tam: f.size, anadido: isoLocal() });
   }
-  await guardarYa();
+  await guardarSiPuede();
   render();
   if (rechazados.length) {
     const aviso = rechazados.slice(0, 2).map((r) => `${r.nombre}: ${textoMotivoDrp(r.motivo)}`).join('. ');
@@ -60,6 +60,6 @@ export async function quitarDrp(id) {
   if (!x || !confirm(`¿Quitar ${x.nombre}?`)) return;
   p.drp = p.drp.filter((f) => f.id !== id);
   await db.borrarFoto(id);
-  await guardarYa();
+  await guardarSiPuede();
   render();
 }

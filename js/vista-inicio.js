@@ -9,8 +9,9 @@ import {
   camposHerbicida, nuevaAveria,
 } from './modelo.js';
 import { herbicidaCfg } from './vista-herbicida.js';
-import { estado, ir, render, guardarYa, maquinasViaCfg, capatazComoPersona, medidasCfg } from './estado.js';
-import { inputConfig, avisoSafari } from './vista-acceso.js';
+import { estado, ir, render, guardarSiPuede, maquinasViaCfg, capatazComoPersona, medidasCfg, sesionCaducada } from './estado.js';
+import { inputConfig, avisoSafari, avisoSesionCaducada } from './vista-acceso.js';
+import { SESION_NO_VALIDA } from './servidor.js';
 import { APP_VERSION } from './app.js';
 import { leerAspecto } from './aspecto.js';
 import { avisoCompartidas, vCompartidas } from './vista-compartidas.js';
@@ -62,12 +63,13 @@ export function grupo(titulo, partes) {
 export function avisoSinEnviar(pendientes) {
   if (!pendientes.length) return '';
   const n = pendientes.length;
-  const conError = pendientes.some((p) => p.errorEnvio);
+  const caducada = sesionCaducada(pendientes);   // hasta que vuelva a entrar, «Enviar ahora» no sirve
+  const conError = pendientes.some((p) => p.errorEnvio && p.errorEnvio !== SESION_NO_VALIDA);
   // Un parte cerrado al que aún no se ha pulsado Enviar no está en la cola: hay que abrirlo.
   const sinCola = pendientes.find((p) => p.estado === 'cerrado');
   const boton = sinCola
     ? `<button class="btn secundario" data-action="abrir" data-id="${sinCola.id}">Abrir</button>`
-    : '<button class="btn secundario" data-action="enviar-pendientes">Enviar ahora</button>';
+    : caducada ? '' : '<button class="btn secundario" data-action="enviar-pendientes">Enviar ahora</button>';
   return `
     <div class="aviso aviso-envio">
       <span>${n === 1 ? 'Tienes 1 parte sin enviar' : `Tienes ${n} partes sin enviar`}${conError ? ': alguno ha dado error, ábrelo' : ''}</span>
@@ -94,6 +96,7 @@ export function vInicio() {
       la app lo comprueba sola cada vez que la abres.
       <button class="btn secundario" data-action="comprobar-cuenta">Comprobar ahora</button></div>` : ''}
     ${avisoSafari()}
+    ${avisoSesionCaducada(sinEnviar)}
     ${avisoSinEnviar(sinEnviar)}
     ${avisoCompartidas()}
     ${pendiente || safari ? '' : `<div class="tipos">
@@ -155,6 +158,13 @@ export function vMenu() {
  *   que decide qué parte se rellena (de vía, de locomotora o de dresina).
  */
 export async function nuevoParte(tipo, maquina = null) {
+  if (creando) return;   // un segundo toque no crea otro
+  creando = true;
+  try { await empezarParte(tipo, maquina); } finally { creando = false; }
+}
+let creando = false;
+
+async function empezarParte(tipo, maquina) {
   const sub = tipo === 'MAQUINARIA' ? (maquina && maquina.parte) || 'via' : null;
   const ahora = new Date();
   // De madrugada, la jornada de INFRA, SUPER y MAQUINARIA empezó ayer (HERBICIDA es de día).
@@ -268,8 +278,8 @@ async function crearParte(tipo, maquina, sub, fecha, nocturna, copia = null) {
     estado.parte = repetirParte(estado.parte, copia.previo, copia.claves, medidasCfg());
     estado.avisoCopia = `Copiado del ${copia.previo.ref} (${fmtFecha(copia.previo.fecha)}). Revisa quién ha venido hoy y los equipos.`;
   }
-  await guardarYa();
-  ir('parte');
+  if (!await guardarSiPuede()) { estado.parte = null; estado.sinGuardar = false; return; }   // no se ha creado
+  await ir('parte');
 }
 
 /** «¿Empezar igual que el último parte?»: casillas con lo que se puede copiar, todas marcadas. */

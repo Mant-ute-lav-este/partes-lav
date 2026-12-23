@@ -4,7 +4,7 @@
 import { alReintentar } from './servidor.js';
 import { esc, setPath, toast } from './util.js';
 import { horaValida, textoBool, listaVias } from './validaciones.js';
-import { estado, guardarPronto } from './estado.js';
+import { estado, guardarPronto, textoGuardado } from './estado.js';
 
 export function barraSimple(titulo, volver) {
   return `
@@ -20,7 +20,7 @@ export function cabeceraParte(volver, textoVolver, titulo) {
   <header class="barra ${p.tipo.toLowerCase()}">
     <button class="btn-volver" data-action="${volver}">‹ ${textoVolver}</button>
     <div class="barra-titulo">${titulo}</div>
-    <span class="guardado" id="guardado"></span>
+    <span class="guardado" id="guardado">${textoGuardado()}</span>
   </header>`;
 }
 

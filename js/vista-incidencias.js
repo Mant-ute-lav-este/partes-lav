@@ -8,7 +8,7 @@ import { ESQUEMA, persona } from './modelo.js';
 import {
   descargarIncidencias, nuevaHoja, hojaDeVisita, siguienteVisita, lugar, clase, diasAbierta, cuandoLista,
 } from './incidencias.js';
-import { estado, ir, render, guardarYa, capatazComoPersona, catalogo } from './estado.js';
+import { estado, ir, render, guardarSiPuede, textoGuardado, capatazComoPersona, catalogo } from './estado.js';
 import { conEspera } from './campos.js';
 import { estadoTexto } from './vista-inicio.js';
 import { corregir } from './vista-envio.js';
@@ -73,7 +73,7 @@ export const barraInc = (volver, textoVolver, titulo, sub, cls = 'incidencia') =
   <header class="barra ${cls}">
     <button class="btn-volver" data-action="${volver}">‹ ${textoVolver}</button>
     <div class="barra-textos"><div class="barra-titulo" id="titulo-inc">${titulo}</div><div class="barra-sub">${sub}</div></div>
-    <span class="guardado" id="guardado"></span>
+    <span class="guardado" id="guardado">${textoGuardado()}</span>
   </header>`;
 
 function itemIncidencia(i) {
@@ -182,7 +182,7 @@ function enSafari() {
 
 async function abrirHoja(p) {
   estado.parte = p;
-  await guardarYa();
+  if (!await guardarSiPuede()) { estado.parte = null; estado.sinGuardar = false; return; }   // no se ha creado
   await ir('incidencia');
 }
 

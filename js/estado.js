@@ -3,15 +3,15 @@
 // Las vistas y este módulo se importan entre sí: aquí nada las usa al cargar, solo dentro de funciones.
 
 import * as db from './db.js';
-import { api } from './servidor.js';
+import { api, alCaducarSesion, SESION_NO_VALIDA } from './servidor.js';
 import { procesarSalida } from './salida.js';
-import { enviarFallos } from './fallos.js';
+import { enviarFallos, registrarFallo } from './fallos.js';
 import { descargarPlan, idsUsadosEnOtros, CLAVE_PLAN } from './plan.js';
 import { esc, isoLocal, normaliza, debounce, toast } from './util.js';
 import { MAQUINAS_VIA_PROVISIONALES, MEDIDAS_PROVISIONALES, persona, claveContador, CLAVE_DONDE, volverA } from './modelo.js';
 import {
   vBienvenida, vRegEmail, vRegCodigo, vRegNombre, vRegPin, vLogin, vRecEmail, vRecPin, vSetupDatos,
-  vSetupCapataz, vSetupPin, vPin,
+  vSetupCapataz, vSetupPin, vPin, vReentrar,
 } from './vista-acceso.js';
 import { vInicio } from './vista-inicio.js';
 import { vParte, pintarResultados } from './vista-parte.js';
@@ -30,6 +30,7 @@ export const estado = {
   config: null,          // lista de la oficina
   perfil: null,          // { capataz, pin: { salt, hash, iter } } + con registro: { email, token, cuenta }
   reg: {},               // datos del registro en curso: { email, codigo, texto (lo escrito), nombre (el de la lista) }
+  tokenCaducado: '',     // última sesión que el servidor ha dado por no válida (ver sesionCaducada)
   otros: [],             // personas añadidas a mano, para no reescribirlas
   lista: [],             // partes (pantalla de inicio)
   parte: null,           // parte abierto
@@ -37,6 +38,7 @@ export const estado = {
   busqueda: '',
   otroAbierto: false,
   errores: [],
+  sinGuardar: false,     // el último guardado del parte ha fallado (móvil lleno…): se avisa hasta que vaya bien
   menu: false,
   fotoVista: null,
   fotoPendiente: null,
@@ -63,6 +65,7 @@ export const estado = {
   incSel: null,          // incidencia abierta en su ficha
   incCapa: null,         // hoja encima de las pantallas de incidencias: { c: 'tipo' | 'anteriores' | 'repetida', id }
   incIntento: false,     // ya se ha pulsado Enviar: se enseña la lista de lo que falta
+  enviando: new Set(),   // ids de los partes que se están metiendo en la cola: un segundo toque no los mete otra vez
   enviarSolo: null,      // id de la hoja que se manda sola en cuanto esté preparada
   avisoPlan: [],         // avisos al rellenar un trabajo desde el plan (salen arriba de su ficha)
 };
@@ -104,7 +107,8 @@ export async function sincronizar({ avisar = false, lista = true } = {}) {
       listaOk = true;
     } catch (e) {
       if (avisar || !e.red) toast(e.message, 5000);
-      if (e.red) return false;
+      if (e.sesion) await refrescarVista();   // sale «Volver a entrar»; la cola espera (subirla ahora sería en balde)
+      if (e.red || e.sesion) return false;
     }
   }
   const r = await procesarSalida();
@@ -122,6 +126,22 @@ export async function sincronizar({ avisar = false, lista = true } = {}) {
   if (r.enviados) toast(r.enviados === 1 ? 'Parte recibido en la oficina ✓' : `${r.enviados} partes recibidos en la oficina ✓`, 4000);
   refrescarVista();
   return listaOk;
+}
+
+alCaducarSesion((token) => {
+  if (!token || token === estado.tokenCaducado) return;
+  estado.tokenCaducado = token;
+  if (estado.vista === 'inicio' && sesionCaducada()) render();
+});
+
+/**
+ * ¿Hay que volver a escribir el PIN para enviar? Lo dice el servidor a cualquier petición o, si fue sw.js con
+ * la app cerrada, el error que dejó en los partes en cola (`partes`).
+ */
+export function sesionCaducada(partes = []) {
+  const token = estado.perfil && estado.perfil.token;
+  return Boolean(token) && (token === estado.tokenCaducado ||
+    partes.some((p) => p.estado === 'en-cola' && p.errorEnvio === SESION_NO_VALIDA));
 }
 
 /** Descarga la lista de la oficina; la respuesta trae también el estado de la cuenta. */
@@ -150,7 +170,8 @@ export async function refrescarVista() {
     render();
   } else if (estado.vista === 'envio' && estado.parte) {
     const p = await db.getParte(estado.parte.id);
-    if (p) { estado.parte = p; render(); }
+    // Mientras se leía ha podido salir de aquí o abrir otro.
+    if (p && estado.vista === 'envio' && estado.parte && estado.parte.id === p.id) { estado.parte = p; render(); }
   }
 }
 
@@ -164,10 +185,16 @@ export function registrarSync() {
 /** Pantallas en las que se rellena un borrador: al salir se guarda y no se recarga la app encima. */
 export const rellenando = (vista = estado.vista) => ['parte', 'trabajo', 'incidencia'].includes(vista);
 
+/** Cambia de pantalla. Devuelve false si no se ha podido guardar el parte y el capataz prefiere quedarse. */
 export async function ir(vista) {
-  if (estado.parte && rellenando()) await guardarYa();
+  if (estado.parte && rellenando() && !await guardarSiPuede() && !rellenando(vista)) {
+    // Entre las pantallas del mismo parte no se pierde nada; al salir de él, sí.
+    if (!confirm('No se han podido guardar los últimos cambios. ¿Salir y perderlos?')) return false;
+    estado.sinGuardar = false;
+  }
   if (vista === 'inicio' || vista === 'incidencias' || vista === 'incidencia-ver') {
     estado.parte = null;
+    estado.sinGuardar = false;   // era de ese parte
     estado.envio = null;
     estado.avisoCopia = '';
     liberarFotos();
@@ -215,6 +242,7 @@ export async function ir(vista) {
   if (vista === 'envio') prepararEnvioActual();
   if (vista === 'incidencias') actualizarIncidencias().catch(() => {});
   apuntarDonde(vista);
+  return true;
 }
 
 /** Apunta el borrador abierto para volver a él tras el PIN (ver volverA en modelo.js). El PIN no lo borra. */
@@ -230,7 +258,7 @@ export function render() {
   const vistas = {
     bienvenida: vBienvenida, 'reg-email': vRegEmail, 'reg-codigo': vRegCodigo, 'reg-nombre': vRegNombre,
     'reg-pin': vRegPin, login: vLogin, 'rec-email': vRecEmail, 'rec-pin': vRecPin,
-    'setup-datos': vSetupDatos, 'setup-capataz': vSetupCapataz, 'setup-pin': vSetupPin, pin: vPin,
+    'setup-datos': vSetupDatos, 'setup-capataz': vSetupCapataz, 'setup-pin': vSetupPin, pin: vPin, reentrar: vReentrar,
     inicio: vInicio, parte: vParte, trabajo: vTrabajo, envio: vEnvio,
     incidencias: vIncidencias, 'incidencia-ver': vIncidenciaVer, incidencia: vIncidencia,
   };
@@ -247,14 +275,36 @@ export function render() {
   if (auto) auto.focus();
 }
 
-export async function guardarYa() {
+/**
+ * Guarda el parte abierto. Si no se puede (móvil lleno, base de datos cortada) avisa y lanza el error,
+ * para que quien la llama no siga como si estuviera guardado. Con `repetido`, solo avisa la primera vez.
+ */
+export async function guardarYa({ repetido = false } = {}) {
   if (!estado.parte) return;
   estado.parte.modificado = isoLocal();
-  await db.putParte(estado.parte);
-  const g = document.getElementById('guardado');
-  if (g) g.textContent = 'Guardado ✓';
+  try {
+    await db.putParte(estado.parte);
+  } catch (e) {
+    if (!repetido || !estado.sinGuardar) {
+      toast(e && e.name === 'QuotaExceededError'
+        ? 'No se ha guardado: no hay espacio en el móvil. Libera espacio sin cerrar la app.'
+        : 'No se ha podido guardar. No cierres la app: se volverá a intentar con el próximo cambio.', 7000);
+    }
+    estado.sinGuardar = true;
+    pintarGuardado(textoGuardado());
+    registrarFallo('guardar', `${(e && e.name) || 'Error'}: ${(e && e.message) || e}`);
+    throw e;
+  }
+  estado.sinGuardar = false;
+  pintarGuardado('Guardado ✓');
 }
-export const guardarPronto = debounce(guardarYa, 500);
+const pintarGuardado = (t) => { const g = document.getElementById('guardado'); if (g) g.textContent = t; };
+/** Rótulo de la cabecera al pintarla: vacío, salvo que haya cambios sin guardar. */
+export const textoGuardado = () => (estado.sinGuardar ? '⚠ Sin guardar' : '');
+
+/** Como guardarYa, pero sin lanzar error (el aviso ya ha salido): devuelve si se ha guardado. */
+export const guardarSiPuede = (op) => guardarYa(op).then(() => true, () => false);
+export const guardarPronto = debounce(() => guardarSiPuede({ repetido: true }), 500);
 
 export const maquinasDeVia = () => maquinasViaCfg().filter((c) => (c.parte || 'via') === 'via');
 

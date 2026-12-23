@@ -7,7 +7,7 @@ import {
   leerCompartidas, borrarCompartidas, quitarCompartida, tomarDescartadas, destinosFotos, MAX_COMPARTIDAS, MAX_MB_COMPARTIDA,
   leerPase, renovarPase, borrarPase, fasesFoto, referenciaDe,
 } from './compartidas.js';
-import { estado, ir, render, guardarYa } from './estado.js';
+import { estado, ir, render } from './estado.js';
 import { anadirFotos } from './vista-trabajo.js';
 import { vistaDeFotos } from './modelo.js';
 
@@ -44,7 +44,7 @@ export async function entrarConPase() {
   // Como colocarCompartidas: una a una, guardando el parte antes de sacarla de la espera.
   await anadirFotos(fotos.map((x) => x.archivo), {
     ...pendiente,
-    trasCada: async (k) => { await guardarYa(); await quitarCompartida(fotos[k].id); },
+    trasCada: (k) => quitarCompartida(fotos[k].id),
   });
   // Cuenta desde la última foto. Si alguna no ha cabido y sigue esperando (formato lleno), el pase se
   // acaba: si no, cada vez que se abriera la app volvería a entrar sin PIN y a renovarse.
@@ -148,11 +148,12 @@ export async function colocarCompartidas(fase) {
     await ir(vistaDeFotos(p));
     // Una a una: el parte se guarda con cada foto y solo entonces sale de la espera. Si la app se
     // cierra a medias, las colocadas no se repiten y las demás siguen esperando. Las que no se han
-    // podido usar también salen (anadirFotos ya lo ha dicho y queda en la hoja Errores).
+    // podido usar también salen (anadirFotos ya lo ha dicho y queda en la hoja Errores); las que no
+    // se han podido guardar en el móvil siguen esperando.
     await anadirFotos(fotos.map((x) => x.archivo), {
       fase,
       origen: 'galeria',
-      trasCada: async (k) => { await guardarYa(); await quitarCompartida(fotos[k].id); },
+      trasCada: (k) => quitarCompartida(fotos[k].id),
     });
   } finally {
     colocando = false;

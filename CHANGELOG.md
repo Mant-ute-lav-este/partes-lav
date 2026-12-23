@@ -2,6 +2,14 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## 0.36.1 · 2026-12-23 (no perder cambios, no enviar dos veces, volver a entrar)
+- **Guardar:** si el móvil no puede guardar (sin espacio, base de datos cortada), se avisa y la cabecera dice «⚠ Sin guardar» hasta que vaya bien. Al salir del parte sin haber podido guardar, pregunta antes de perder lo último; un parte cuyo cierre no se guarda sigue en borrador. Con varias fotos, el parte se guarda tras cada una.
+- Si el móvil corta la conexión con la base de datos (iPhone en segundo plano), la app abre otra y repite la operación una vez.
+- **Un parte, un envío:** dos toques en «Enviar» no meten el parte dos veces en la cola, y si ya estaba en ella o ya había llegado, no se manda otro. El botón dice «Enviando…». Dos toques al crear un parte hacen un solo borrador.
+- **Una sola corrección por revisión:** «Corregir» sigue con la corrección ya empezada, si la hay. Si el parte ya tiene una revisión posterior, la copia sale de la última, avisando. Nunca se repite un número de revisión. Si no caben las fotos, avisa y no deja restos.
+- **Volver a entrar:** si la sesión ya no vale (PIN cambiado en otro móvil o 180 días sin uso), sale un aviso con «Volver a entrar». Basta el PIN: los partes en cola salen con su mismo identificador, sin perder nada.
+- El `Datos_`, el esquema de los partes y la base de datos del móvil no cambian. Servidor sin cambios. 242 pruebas.
+
 ## 0.36.0 · 2026-12-22 (incidencias en la app, ocultas)
 - Botón **INCIDENCIAS** en Inicio, lista de abiertas y cerradas, ficha con las visitas y hoja INFRA/SUPER de cada visita. Solo sale si el servidor manda `config.incidencias.visible` (v30); con el servidor de ahora no aparece nada.
 - La hoja es un parte más del móvil (tipo `INCIDENCIA`): usa las mismas fotos, borradores, cola y copia. Se puede empezar sin número; para enviar hacen falta el número y una foto de antes y otra de después. «Enviar» la cierra y la manda de una vez, sin opción de Gmail.
