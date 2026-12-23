@@ -22,7 +22,7 @@
 // Número de esta versión del servidor. SUBIRLO en cada despliegue (el mismo que «Versión N» en
 // Gestionar implementaciones) y apuntarlo en el CHANGELOG. Sale en la lista que pide la app
 // (Menú → «Servidor: vN») y en la página de la URL: así se comprueba qué versión está en marcha.
-const VERSION_SERVIDOR = 30;
+const VERSION_SERVIDOR = 31;
 const ZONA = 'Europe/Madrid';
 const MAX_ADJUNTOS_BYTES = 24 * 1024 * 1024;   // Gmail admite 25 MB por correo
 const MAX_ARCHIVOS = 12;   // PDF, Datos y Fotos, más hasta 6 registros DRP de la bateadora (con margen)
@@ -1329,7 +1329,8 @@ function resumenIncidencias_() {
  * Va en tres tramos para no tener parado al resto de móviles mientras sale el correo:
  *  1. Con bloqueo (corto): sesión, ¿ya enviado?, ¿otro intento de este mismo parte en curso?, reserva.
  *  2. Sin bloqueo: adjuntos y correo, que es lo lento.
- *  3. Apuntar en Envios (appendRow no depende de números de fila, no necesita bloqueo).
+ *  3. Apuntar en Envios (appendRow no depende de números de fila, no necesita bloqueo), mandar al portal
+ *     y, lo último, la copia: si Google corta la ejecución, se queda sin salir la copia y nada más.
  * La reserva dura 10 minutos en la caché: si un reintento llega mientras el primero aún está
  * mandando el correo, recibe «ocupado» y la app vuelve a probar más tarde, cuando ya figura en Envios.
  *
@@ -1370,13 +1371,12 @@ function enviar_(d) {
   let r, incidencia;
   try {
     incidencia = incidenciaDe_(d);
-    r = mandarParte_(d, u, aj);
+    r = mandarParte_(d, u, aj, hecho);
   } catch (err) {
     cache.remove(reserva);   // el correo no ha salido: se puede volver a intentar ya
     throw err;
   }
   // A partir de aquí el correo YA ha salido: nada puede devolver error, o la app lo reenviaría.
-  try { cache.put(hecho, r.fecha, 21600); } catch (x) { /* sin caché: queda la reserva y Envios */ }
   const fila = [envioId, String(u.Email), String(u.Nombre), celda_(d.ref), celda_(r.asunto), String(r.bytes), r.fecha];
   let apuntado = false;
   for (let i = 0; i < 3 && !apuntado; i++) {
@@ -1394,6 +1394,7 @@ function enviar_(d) {
   // Las incidencias no llevan nº de parte y, de momento, no se mandan al portal de la UTE.
   if (incidencia) {
     apuntarIncidencia_(incidencia, u, r.fecha);
+    copiarParte_(d, u, aj, r);
     return { recibido: r.fecha };
   }
   // El parte ya ha salido y está apuntado: si esto falla no se puede dar error (la app lo reenviaría).
@@ -1404,8 +1405,9 @@ function enviar_(d) {
     try { props_().deleteProperty('ult:' + String(u.Email).toLowerCase()); } catch (x) { /* nada más que hacer */ }
     apuntarError_('ultimos', String(d.ref || '') + ': ' + String((err && err.message) || err));
   }
-  // Va lo último y nunca da error: el parte ya está en la oficina pase lo que pase con el portal.
+  // Ninguna de las dos da error: el parte ya está en la oficina pase lo que pase con el portal o la copia.
   enviarAlPortal_(d, u, r.fecha);
+  copiarParte_(d, u, aj, r);
   return { recibido: r.fecha };
 }
 
@@ -1429,8 +1431,11 @@ function ocupado_(mensaje) {
   return err;
 }
 
-/** Monta los adjuntos y manda el correo del parte. Devuelve { fecha, asunto, bytes }. */
-function mandarParte_(d, u, aj) {
+/**
+ * Monta los adjuntos y manda el correo del parte. Nada más salir deja en la caché la marca `hecho`
+ * («ya enviado»). Devuelve { fecha, asunto, bytes, cuerpo, adjuntos }.
+ */
+function mandarParte_(d, u, aj, hecho) {
   let asunto = String(d.asunto || '').replace(/[\r\n]+/g, ' ').trim();
   if (asunto.indexOf('PARTE LAV') !== 0) asunto = 'PARTE LAV · ' + asunto;
   const archivos = Array.isArray(d.archivos) ? d.archivos : [];
@@ -1463,18 +1468,22 @@ function mandarParte_(d, u, aj) {
     body: cuerpo,
     attachments: adjuntos,
   });
-  // Copia (fila «copia» de Ajustes): correo aparte con el PDF y las fotos sueltas en .jpg.
-  // El parte ya ha salido: si la copia falla, NO se lanza el error (la app reenviaría el parte
-  // y llegaría dos veces a Teams); se apunta en la hoja Errores.
-  const copia = correosValidos_(aj.copia);
-  if (copia) {
-    try {
-      mandarCopia_(archivos, adjuntos, copia, asunto, cuerpo, u);
-    } catch (err) {
-      apuntarError_('copia', String(d.ref || '') + ': ' + String((err && err.message) || err));
-    }
+  try { CacheService.getScriptCache().put(hecho, recibido, 21600); } catch (x) { /* sin caché: queda la reserva y Envios */ }
+  return { fecha: recibido, asunto: asunto, bytes: bytes, cuerpo: cuerpo, adjuntos: adjuntos };
+}
+
+/**
+ * Copia (fila «copia» de Ajustes): correo aparte con el PDF y las fotos sueltas en .jpg. `r` es lo que
+ * devuelve mandarParte_. El parte ya ha salido: si la copia falla, NO se lanza el error (la app reenviaría
+ * el parte y llegaría dos veces a Teams); se apunta en la hoja Errores.
+ */
+function copiarParte_(d, u, aj, r) {
+  try {
+    const copia = correosValidos_(aj.copia);
+    if (copia) mandarCopia_(d.archivos, r.adjuntos, copia, r.asunto, r.cuerpo, u);
+  } catch (err) {
+    apuntarError_('copia', String(d.ref || '') + ': ' + String((err && err.message) || err));
   }
-  return { fecha: recibido, asunto: asunto, bytes: bytes };
 }
 
 // Power Automate guarda en SharePoint en '/Documentos compartidos/General/Partes/' + Datos_.carpeta, y cada
@@ -1775,8 +1784,12 @@ function activarCopiaSemanal() {
 
 // ---------- Resumen diario ----------
 
+const HORAS_SIN_MARCA = 25;   // lo que cuenta el resumen la primera vez, cuando no sabe cuándo fue el anterior
+const MARGEN_RESUMEN = 3600000;   // un parte se apunta en Envios algo después de su hora de recepción
+
 /**
- * Manda a la oficina la lista de partes recibidos hoy. Solo sabe lo que el servidor ha enviado
+ * Manda a la oficina la lista de partes recibidos desde el resumen anterior, para que lo que llega
+ * por la tarde salga en el siguiente. Solo sabe lo que el servidor ha enviado
  * por correo: no puede saber si Power Automate los ha guardado en Teams.
  * El asunto no lleva «PARTE LAV» a propósito, para que el flujo de Power Automate no lo coja.
  */
@@ -1788,18 +1801,28 @@ function resumenDiario(e) {
 function resumenDiario_() {
   const aj = ajustes_();
   if (!aj.destinatario) throw new Error('Falta el correo de destino en los ajustes del servidor.');
-  const hoy = Utilities.formatDate(new Date(), ZONA, 'yyyy-MM-dd');
+  const ahora = ahora_();
   const dia = Utilities.formatDate(new Date(), ZONA, 'dd/MM/yyyy');
-  const enviados = tabla_('Envios').filas
-    .filter((f) => String(f.Recibido).indexOf(hoy) === 0)
-    .sort((a, b) => String(a.Recibido).localeCompare(String(b.Recibido)));
+  const nuevos = enviosNuevos_(ahora);
+  const enviados = nuevos.filas.sort((a, b) => String(a.Recibido).localeCompare(String(b.Recibido)));
+  const desde = nuevos.anterior
+    ? 'desde el último resumen (' + nuevos.anterior.slice(8, 10) + '/' + nuevos.anterior.slice(5, 7) + ' ' + nuevos.anterior.slice(11, 16) + ')'
+    : 'en las últimas ' + HORAS_SIN_MARCA + ' horas';
   let cuerpo;
   if (!enviados.length) {
-    cuerpo = 'Hoy (' + dia + ') no se ha recibido ningún parte.';
+    cuerpo = 'No se ha recibido ningún parte ' + desde + '.';
   } else {
-    cuerpo = 'Partes recibidos hoy (' + dia + '): ' + enviados.length + '\n\n' + enviados.map((f) =>
-      String(f.Recibido).slice(11, 16) + '  ' + String(f.Ref) + '  ' + String(f.Nombre)).join('\n') +
-      '\n\nComprueba que están en la carpeta de Teams: este resumen solo cuenta lo recibido por el servidor.';
+    cuerpo = 'Partes recibidos ' + desde + ': ' + enviados.length;
+    let fecha = '';
+    enviados.forEach((f) => {
+      const r = String(f.Recibido);
+      if (r.slice(0, 10) !== fecha) {
+        fecha = r.slice(0, 10);
+        cuerpo += '\n\n' + fecha.split('-').reverse().join('/');
+      }
+      cuerpo += '\n' + r.slice(11, 16) + '  ' + String(f.Ref) + '  ' + String(f.Nombre);
+    });
+    cuerpo += '\n\nComprueba que están en la carpeta de Teams: este resumen solo cuenta lo recibido por el servidor.';
   }
   let deIncidencias;
   try {
@@ -1816,8 +1839,8 @@ function resumenDiario_() {
     limpieza = 'No se han podido limpiar las sesiones: ' + ((err && err.message) || err);
   }
   if (limpieza) cuerpo += '\n\n' + limpieza;
-  const fh = fallosHoy_();
-  cuerpo += '\n\nFallos de campo hoy: ' + fh.total +
+  const fh = fallosDesde_(nuevos.desde);
+  cuerpo += '\n\nFallos de campo ' + desde + ': ' + fh.total +
     (fh.total ? ' (' + Object.keys(fh.porTipo).map((t) => t + ' ' + fh.porTipo[t]).join(', ') +
       '; ' + fh.usuarios + (fh.usuarios === 1 ? ' móvil' : ' móviles') + ') · detalle en la hoja «Errores».' : '.');
   if (portal_()) {
@@ -1838,6 +1861,31 @@ function resumenDiario_() {
     subject: 'Resumen del día · capataces LAV · ' + dia + ' · ' + enviados.length + (enviados.length === 1 ? ' parte' : ' partes'),
     body: cuerpo,
   });
+  // Solo si el correo ha salido: si no, el siguiente resumen lo trae todo.
+  props_().setProperty('ULTIMO_RESUMEN', JSON.stringify({ fecha: ahora, contados: nuevos.contados }));
+}
+
+/**
+ * Envíos que aún no han salido en ningún resumen, según la propiedad ULTIMO_RESUMEN = {fecha, contados}:
+ * los recibidos desde el resumen anterior y, por si alguno se apuntó mientras se hacía, también los de
+ * MARGEN_RESUMEN antes que no estén en `contados` (identificadores que ya salieron). No depende del orden
+ * de la hoja ni de que se borren filas. La primera vez, los de las últimas HORAS_SIN_MARCA horas.
+ * Devuelve { filas, contados: para la marca de este resumen, anterior: fecha del anterior o '', desde: ms }.
+ */
+function enviosNuevos_(ahora) {
+  let marca = null;
+  try { marca = JSON.parse(props_().getProperty('ULTIMO_RESUMEN') || 'null'); } catch (e) { /* ilegible: como la primera vez */ }
+  const anterior = String((marca && marca.fecha) || '');
+  const desde = new Date(anterior).getTime() || Date.now() - HORAS_SIN_MARCA * 3600000;
+  const contados = (marca && marca.contados) || [];
+  const recibidosDesde = (ms) => (f) => f.EnvioId && new Date(String(f.Recibido)).getTime() >= ms;
+  const filas = tabla_('Envios').filas;
+  return {
+    filas: filas.filter(recibidosDesde(anterior ? desde - MARGEN_RESUMEN : desde)).filter((f) => contados.indexOf(String(f.EnvioId)) < 0),
+    contados: filas.filter(recibidosDesde(new Date(ahora).getTime() - MARGEN_RESUMEN)).map((f) => String(f.EnvioId)),
+    anterior: anterior,
+    desde: desde,
+  };
 }
 
 /** Se ejecuta una vez a mano: crea el activador que manda el resumen todos los días a las 16:00. */
@@ -1920,12 +1968,11 @@ function registrarFallos_(d) {
   return { guardados: filas.length };
 }
 
-/** Fallos de hoy, por tipo, para el resumen de las 16:00. */
-function fallosHoy_() {
+/** Fallos apuntados desde ese momento (ms), por tipo, para el resumen de las 16:00. */
+function fallosDesde_(desde) {
   const h = hoja_('Errores');
   if (!h) return { total: 0, porTipo: {}, usuarios: 0 };
-  const hoy = Utilities.formatDate(new Date(), ZONA, 'yyyy-MM-dd');
-  const filas = tabla_('Errores').filas.filter((f) => String(f.Recibido).indexOf(hoy) === 0);
+  const filas = tabla_('Errores').filas.filter((f) => new Date(String(f.Recibido)).getTime() >= desde);
   const porTipo = {};
   const usuarios = {};
   filas.forEach((f) => {
@@ -1949,16 +1996,29 @@ function correosHoy_() {
 }
 
 /**
- * Único punto de envío de correo del servidor: envía, cuenta y avisa una vez al día
- * al llegar a AVISO_CORREOS. El aviso no lleva «PARTE LAV» en el asunto.
+ * Único punto de envío de correo del servidor: envía, cuenta y avisa una vez al día al llegar a
+ * AVISO_CORREOS. Solo da error si no sale el correo pedido: si fallase por contar o avisar, quien
+ * llama lo daría por no enviado y la app mandaría el parte otra vez.
  */
 function enviarCorreo_(opciones) {
   MailApp.sendEmail(opciones);
+  try {
+    contarCorreo_(opciones);
+  } catch (err) {
+    apuntarError_('correo', 'contar o avisar: ' + String((err && err.message) || err));
+  }
+}
+
+/** Suma el correo a los de hoy y avisa al llegar a AVISO_CORREOS. El aviso no lleva «PARTE LAV» en el asunto. */
+function contarCorreo_(opciones) {
   const o = correosHoy_();
   // Google cuenta el límite diario por DESTINATARIO: un parte con copia gasta 2.
   o.n += [opciones.to, opciones.cc, opciones.bcc].join(',').split(',').filter((x) => x.trim()).length || 1;
-  if (o.n >= AVISO_CORREOS && !o.avisado) {
-    o.avisado = true;
+  const avisar = o.n >= AVISO_CORREOS && !o.avisado;
+  if (avisar) o.avisado = true;
+  // Se guarda antes de avisar: si el aviso falla, no se vuelve a intentar en cada correo del día.
+  props_().setProperty('CORREOS', JSON.stringify(o));
+  if (avisar) {
     const aj = ajustes_();
     const para = aj.admin || aj.destinatario;
     if (para) {
@@ -1972,7 +2032,6 @@ function enviarCorreo_(opciones) {
       });
     }
   }
-  props_().setProperty('CORREOS', JSON.stringify(o));
 }
 
 // ---------- Utilidades ----------

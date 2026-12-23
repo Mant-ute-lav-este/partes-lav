@@ -2,6 +2,12 @@
 
 La versión que ve el capataz está en Ajustes («Versión de la app»). Al publicar hay que subirla en `sw.js` y en `js/app.js` (lo hace `publicar.ps1`).
 
+## Servidor v31 · 2026-12-23
+- **Un parte no se repite porque falle el aviso de los 70 correos.** Contar los correos del día o avisar ya no puede dar por fallido un envío que sí ha salido: se apunta en Errores (tipo `correo`). El aviso se intenta una sola vez al día.
+- La marca «ya enviado» se pone nada más salir el correo de la oficina, y la copia va lo último, tras apuntar el parte y mandarlo al portal: si Google corta la ejecución, el parte no se repite.
+- **Resumen diario desde el resumen anterior**, no solo lo de hoy: lo que llega después de las 16:00 sale en el siguiente, agrupado por día y una sola vez. Los fallos de campo, igual. Propiedad nueva del script `ULTIMO_RESUMEN`.
+- Las respuestas a la app y a la app del almacén no cambian. 251 pruebas.
+
 ## 0.36.1 · 2026-12-23 (no perder cambios, no enviar dos veces, volver a entrar)
 - **Guardar:** si el móvil no puede guardar (sin espacio, base de datos cortada), se avisa y la cabecera dice «⚠ Sin guardar» hasta que vaya bien. Al salir del parte sin haber podido guardar, pregunta antes de perder lo último; un parte cuyo cierre no se guarda sigue en borrador. Con varias fotos, el parte se guarda tras cada una.
 - Si el móvil corta la conexión con la base de datos (iPhone en segundo plano), la app abre otra y repite la operación una vez.

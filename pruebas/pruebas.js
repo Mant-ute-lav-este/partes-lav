@@ -3142,7 +3142,145 @@ prueba('servidor: aviso único a los 70 correos y resumen diario', async () => {
   E.s.resumenDiario();
   const r = E.correos.at(-1);
   cierto(!/PARTE LAV/.test(r.subject), 'el resumen no puede llevar «PARTE LAV» (lo cogería Power Automate)');
-  cierto(/Correos enviados hoy/.test(r.body) && /Fallos de campo hoy/.test(r.body), 'faltan líneas en el resumen');
+  cierto(/Correos enviados hoy/.test(r.body) && /Fallos de campo/.test(r.body), 'faltan líneas en el resumen');
+});
+
+prueba('servidor: correo (v31): si falla el aviso de los 70, el parte sale una vez y el aviso no se repite', async () => {
+  const E = await servidorListo();
+  E.s.enviarCorreo_({ to: 'x@ejemplo.test', subject: 'c', body: '' });
+  E.props.CORREOS = JSON.stringify({ ...JSON.parse(E.props.CORREOS), n: 69 });
+  let avisos = 0;
+  E.g.alEnviarCorreo = (o) => { if (/^Aviso:/.test(o.subject)) { avisos++; throw new Error('cuota agotada'); } };
+  const partes = () => E.correos.filter((c) => /^PARTE LAV/.test(c.subject)).length;
+  const p = E.parte();
+  const r1 = E.post(p);
+  igual([r1.ok, partes(), avisos], [true, 1, 1], r1.error);
+  const r2 = E.post({ ...p, peticion: crypto.randomUUID() });
+  igual([r2.ok, r2.repetido, partes()], [true, true, 1], 'el reintento no lo manda otra vez');
+  igual(E.post(E.parte({ ref: 'INF-9002' })).ok, true);
+  igual([partes(), avisos], [2, 1], 'el aviso no se intenta en cada correo');
+  igual(E.hojas.Errores._d.filter((f) => f[4] === 'correo').length, 1, 'queda apuntado en Errores');
+  igual(JSON.parse(E.props.CORREOS).n, 71, 'sigue contando');
+});
+
+prueba('servidor: correo (v31): si falla el contador, el parte sale una vez', async () => {
+  const E = await servidorListo();
+  const P = E.g.PropertiesService.getScriptProperties;
+  E.g.PropertiesService.getScriptProperties = () => {
+    const x = P();
+    return { ...x, setProperty: (k, v) => { if (k === 'CORREOS') throw new Error('Google no responde'); x.setProperty(k, v); } };
+  };
+  const p = E.parte();
+  const r1 = E.post(p);
+  igual([r1.ok, E.correos.length], [true, 1], r1.error);
+  igual([E.post({ ...p, peticion: crypto.randomUUID() }).repetido, E.correos.length], [true, 1]);
+});
+
+prueba('servidor: correo (v31): el parte consta como enviado antes de mandar la copia', async () => {
+  const E = await servidorListo();
+  E.hojas.Ajustes._d.push(['copia', 'copia@ejemplo.test']);
+  const p = E.parte({ archivos: adjuntosConFotos() });
+  let marca = 'sin copia';
+  let apuntados = 0;
+  E.g.alEnviarCorreo = (o) => {
+    if (o.to !== 'copia@ejemplo.test') return;
+    marca = E.cache['h:' + p.envioId] || 'sin marca';
+    apuntados = E.hojas.Envios._d.length - 1;
+  };
+  const r = E.post(p);
+  igual(r.ok, true, r.error);
+  igual(marca, r.recibido, 'si Google corta durante la copia, el reintento tiene que saber que ya salió');
+  igual(apuntados, 1, 'y ya está en Envios');
+});
+
+/** Hora de hace `horas`, escrita como la apunta el servidor. */
+const haceHoras = (horas) => {
+  const d = new Date(Date.now() - horas * 3600000);
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}+02:00`;
+};
+const apuntaEnvio = (E, ref, recibido) => E.hojas.Envios.appendRow([crypto.randomUUID(), 'ana@ejemplo.test', 'Ana Prueba', ref, 'x', '1', recibido]);
+/** Referencias que salen en el último resumen, en orden. */
+const refsResumen = (E) => (E.correos.at(-1).body.match(/INF-\d+/g) || []);
+
+prueba('servidor: resumen (v31): lo que llega después del resumen sale en el siguiente, una sola vez', async () => {
+  const E = await servidorListo();
+  apuntaEnvio(E, 'INF-0001', haceHoras(28));
+  E.s.resumenDiario();
+  // Como si ese resumen hubiera sido ayer: después llegó un parte por la tarde y hoy otro.
+  const marca = JSON.parse(E.props.ULTIMO_RESUMEN || '{}');
+  E.props.ULTIMO_RESUMEN = JSON.stringify({ ...marca, fecha: haceHoras(24) });
+  const tarde = haceHoras(20);
+  apuntaEnvio(E, 'INF-0002', tarde);
+  apuntaEnvio(E, 'INF-0003', haceHoras(0));
+  E.s.resumenDiario();
+  const r = E.correos.at(-1);
+  igual(refsResumen(E), ['INF-0002', 'INF-0003'], r.body);
+  cierto(r.body.includes(`${tarde.slice(8, 10)}/${tarde.slice(5, 7)}/${tarde.slice(0, 4)}`), 'dice de qué día es cada uno');
+  cierto(/desde el último resumen \(\d\d\/\d\d \d\d:\d\d\): 2/.test(r.body), r.body);
+  cierto(/^Resumen del día · .* · 2 partes$/.test(r.subject), r.subject);
+  E.s.resumenDiario();
+  igual(refsResumen(E), [], 'el siguiente no repite nada');
+  cierto(/· 0 partes$/.test(E.correos.at(-1).subject), E.correos.at(-1).subject);
+});
+
+prueba('servidor: resumen (v31): un parte apuntado tarde no se pierde', async () => {
+  const E = await servidorListo();
+  apuntaEnvio(E, 'INF-0001', haceHoras(1));
+  E.s.resumenDiario();
+  apuntaEnvio(E, 'INF-0002', haceHoras(0.1));   // su correo salió antes del resumen y se apunta ahora
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0002']);
+});
+
+prueba('servidor: resumen (v31): da igual que alguien ordene la hoja Envios', async () => {
+  const E = await servidorListo();
+  for (const [ref, h] of [['INF-0001', 50], ['INF-0002', 20], ['INF-0003', 0.5]]) apuntaEnvio(E, ref, haceHoras(h));
+  E.s.resumenDiario();
+  const d = E.hojas.Envios._d;
+  d.splice(1, d.length - 1, ...d.slice(1).reverse());   // de la más nueva a la más vieja
+  apuntaEnvio(E, 'INF-0004', haceHoras(0));
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0004']);
+});
+
+prueba('servidor: resumen (v31): si no sale el correo, el siguiente lo trae todo', async () => {
+  const E = await servidorListo();
+  E.s.resumenDiario();
+  apuntaEnvio(E, 'INF-0001', haceHoras(0));
+  E.hojas.Errores.appendRow([haceHoras(0), 'f', 'u', 'v', 'foto', 'm']);
+  E.g.alEnviarCorreo = () => { throw new Error('cuota agotada'); };
+  await falla(() => E.s.resumenDiario(), 'el resumen tiene que dar error, para que Google avise');
+  E.g.alEnviarCorreo = null;
+  apuntaEnvio(E, 'INF-0002', haceHoras(0));
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0001', 'INF-0002']);
+  cierto(/Fallos de campo .*\): 1 \(foto 1/.test(E.correos.at(-1).body), E.correos.at(-1).body);
+});
+
+prueba('servidor: resumen (v31): la primera vez, si se borra una fila o si hace días del último, no se salta nada', async () => {
+  const E = await servidorListo();
+  for (const [ref, h] of [['INF-0001', 40], ['INF-0002', 20], ['INF-0003', 1]]) apuntaEnvio(E, ref, haceHoras(h));
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0002', 'INF-0003'], 'primera vez: últimas 25 horas');
+  E.hojas.Envios.deleteRows(E.hojas.Envios.getLastRow(), 1);   // alguien borra la última contada (un parte de prueba)
+  apuntaEnvio(E, 'INF-0004', haceHoras(0));
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0004'], 'sin repetir los ya contados');
+  // Y si el último resumen fue hace días, desde entonces.
+  E.props.ULTIMO_RESUMEN = JSON.stringify({ fecha: haceHoras(60), contados: [] });
+  E.s.resumenDiario();
+  igual(refsResumen(E), ['INF-0001', 'INF-0002', 'INF-0004']);
+});
+
+prueba('servidor: resumen (v31): los fallos de campo también cuentan desde el resumen anterior', async () => {
+  const E = await servidorListo();
+  E.s.resumenDiario();
+  const marca = JSON.parse(E.props.ULTIMO_RESUMEN || '{}');
+  E.props.ULTIMO_RESUMEN = JSON.stringify({ ...marca, fecha: haceHoras(24) });
+  for (const h of [26, 20, 1]) E.hojas.Errores.appendRow([haceHoras(h), 'f', 'u' + h, 'v', 'foto', 'm']);
+  E.s.resumenDiario();
+  cierto(/Fallos de campo .*\): 2 \(foto 2; 2 móviles\)/.test(E.correos.at(-1).body), E.correos.at(-1).body);
 });
 
 prueba('servidor: limpieza de sesiones', async () => {
